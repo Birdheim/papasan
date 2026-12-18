@@ -31,7 +31,7 @@ export default function Intro() {
         </li>
       </ol>
       <p className="intro-signoff">God tur. Hilsen Herman</p>
-      <Link className="intro-go" to="/">
+      <Link className="intro-go" to="/plakaten">
         TIL PLAKATEN
         <Arrow direction="right" size={24} stroke={2.5} />
       </Link>

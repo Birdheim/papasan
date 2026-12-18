@@ -13,7 +13,7 @@ export default function Locked({ month }: { month: number }) {
   const { short, name } = MONTHS[month - 1];
   return (
     <Screen kind="ticket">
-      <BackLink to="/">PLAKATEN</BackLink>
+      <BackLink to="/plakaten">PLAKATEN</BackLink>
       <div className="ticket-stage">
         <Ticket month={month} className="ticket--locked">
           <div className="ticket-month">{short}</div>

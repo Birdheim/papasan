@@ -1,0 +1,24 @@
+/* Plakaten (03-plakaten) */
+.bolt{flex:none;fill:var(--red)}
+.poster-tagline{margin-top:10px;display:flex;align-items:center;justify-content:center;gap:10px}
+
+/* Månedene som ikke har åpnet: en liten merkelapp og en teipbit over tittelen */
+.poster-tapes{margin-top:20px;display:flex;flex-direction:column;gap:8px}
+.poster-tape-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.poster-tape{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.poster-tape-label{letter-spacing:0.06em}
+.poster-tape-strip{background:var(--paper);filter:url(#ink)}
+.poster-tape-row--large .poster-tape{min-height:68px}
+.poster-tape-row--large .poster-tape-strip{height:32px}
+.poster-tape-row--medium .poster-tape{min-height:60px}
+.poster-tape-row--medium .poster-tape-strip{height:25px}
+.poster-tape-row--small .poster-tape{min-height:52px}
+.poster-tape-row--small .poster-tape-strip{height:19px}
+
+/* margen under holder linjen nederst unna på en lav skjerm, og gjør ingenting ellers */
+.poster-rule{
+  margin:18px 0;padding:8px 0;text-align:center;
+  border-top:1.5px solid var(--paper);border-bottom:1.5px solid var(--paper);
+}
+.poster-foot{margin-top:auto}
+.poster-foot a{text-decoration:underline;text-underline-offset:3px}
