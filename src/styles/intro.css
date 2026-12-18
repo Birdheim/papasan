@@ -1,0 +1,23 @@
+/* Forklaringen (02-hva-er-dette) */
+.intro-title{
+  margin:10px -10px 0;padding:10px 10px 8px;
+  background:var(--paper);color:var(--black);
+  display:flex;flex-direction:column;align-items:center;
+}
+.intro-title h1{margin:0;font-family:"Grenze Gotisch",serif;font-weight:900;font-size:54px;line-height:1.12;white-space:nowrap}
+
+.intro-steps{margin:20px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px}
+.intro-steps li{display:grid;grid-template-columns:34px 1fr;align-items:start}
+.intro-steps span{font-family:var(--font-display);font-size:34px;line-height:1.1;color:var(--red)}
+.intro-steps p{margin:0;font-size:17px;font-weight:500;line-height:1.4}
+/* margen under gjør ingenting på en skjerm som er høy nok. På en lav skjerm holder den
+   hilsenen unna den hvite blokken. */
+.intro-signoff{margin:18px 0 20px 34px;font-size:17px;font-weight:700;line-height:1.4}
+
+.intro-go{
+  margin:auto -10px 0;height:62px;padding:0 20px;
+  background:var(--paper);color:var(--black);
+  display:flex;align-items:center;justify-content:space-between;
+  font-family:var(--font-display);font-size:24px;letter-spacing:0.07em;
+}
+.intro-foot{margin-top:14px}

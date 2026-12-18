@@ -1,0 +1,88 @@
+/* PAPASAN på turné – felles utseende.
+   Alle mål er i px slik de står i tegningene (390 px bred skjerm). Telefonen skalerer hele siden
+   til sin egen bredde, se viewport-linjen i index.html. */
+:root{
+  /* svart er natta, hvitt er papir og det du trykker på, rødt er båndet, skyggen, tallene og stemplene */
+  --black:#0D0C0B;
+  --paper:#F1EDE2;
+  --red:#E23A22;
+  /* stempler og liten rød tekst på papir, der den lyse røde blir for svak */
+  --stamp-red:#C22F1A;
+  /* liten tekst: dempet på svart, og på papir */
+  --muted:#A8A39A;
+  --muted-on-paper:#5E5A52;
+  /* tynne streker på svart */
+  --line:#55514A;
+
+  --font-display:Anton,sans-serif;
+  --font-body:Archivo,sans-serif;
+  --font-mono:"DM Mono",monospace;
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{
+  background:var(--black);
+  /* telefonen skal ikke blåse opp teksten på egen hånd når siden er skalert */
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;
+  /* ingen ventetid på dobbelttrykk */
+  touch-action:manipulation;
+}
+body{
+  margin:0;
+  background:var(--black);color:var(--paper);
+  font-family:var(--font-body);font-weight:500;font-size:16px;
+  -webkit-tap-highlight-color:transparent;
+}
+/* Lenker er papirhvite og blir helt hvite når du holder over dem. :where() gjør at en lenke
+   med egen farge, som en hvit blokk med svart tekst, beholder den. */
+:where(a){color:var(--paper);text-decoration:none}
+:where(a:hover){color:#FFFFFF}
+button{font:inherit;color:inherit}
+
+/* Skjermen. Tegnet 390 × 844. Er telefonens synlige flate lavere, blir skjermen lavere,
+   og trenger innholdet mer plass, ruller siden. */
+.screen{
+  position:relative;
+  width:390px;margin:0 auto;
+  min-height:100vh;min-height:min(100dvh,844px);
+  display:flex;flex-direction:column;
+  overflow:hidden;
+}
+.screen--poster{padding:22px 20px 18px}
+.screen--ticket{padding:10px 20px 20px}
+
+/* Korn. Over hele skjermen blandes det inn lyst, på hvite billetter mørkt. */
+.grain{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.grain--screen{mix-blend-mode:screen;opacity:0.2}
+.grain--paper{mix-blend-mode:multiply;opacity:0.3}
+
+/* Små merkelapper */
+.mono{font-family:var(--font-mono);font-size:11px;font-weight:500;letter-spacing:0.08em}
+
+/* Linjene helt øverst og nederst på skjermen */
+.edge-line{display:flex;justify-content:space-between}
+.edge-line--bottom{margin-top:12px}
+
+/* Tilbakelenken øverst til venstre */
+.back-link{
+  display:inline-flex;align-items:center;gap:8px;height:44px;align-self:flex-start;
+  font-family:var(--font-mono);font-size:12px;font-weight:500;letter-spacing:0.08em;
+}
+
+/* Knapp med hvit ramme på svart, for valget som ikke er hovedvalget */
+.button-outline{
+  display:flex;align-items:center;justify-content:center;
+  height:58px;border:2px solid var(--paper);
+  font-family:var(--font-display);font-size:22px;letter-spacing:0.07em;
+}
+
+/* Logoen og det røde båndet */
+.masthead-name{margin:10px 0 2px}
+.masthead-logo{display:block;flex:none;width:350px;height:138px;filter:url(#spray)}
+.tour-band{
+  margin-top:6px;height:46px;padding:0 12px;
+  background:var(--red);color:var(--black);
+  display:flex;justify-content:space-between;align-items:center;
+}
+.tour-band-title{font-family:var(--font-display);font-size:26px;letter-spacing:0.05em;text-transform:uppercase}

@@ -1,0 +1,58 @@
+# Bygger siden og legger den ut på GitHub Pages hver gang du pusher til main.
+# Krever at Pages er satt til «GitHub Actions» under Settings → Pages → Source.
+#
+# Bygging og utlegging er to jobber med vilje. Når de lå i samme jobb, rakk ikke GitHub
+# alltid å registrere de opplastede filene før utleggingen lette etter dem, og da feilet den.
+name: Legg ut på GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  # gjør at du også kan starte den for hånd fra Actions-fanen
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test og bygg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hent koden
+        uses: actions/checkout@v7
+      - name: Sett opp Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Installer
+        run: npm ci
+      - name: Test
+        run: npm test
+      - name: Bygg
+        run: npm run build
+      - name: Sett opp Pages
+        uses: actions/configure-pages@v6
+      - name: Last opp
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: "./dist"
+
+  deploy:
+    name: Legg ut
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Legg ut
+        id: deployment
+        uses: actions/deploy-pages@v5

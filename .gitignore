@@ -1,0 +1,12 @@
+# Planning material from the design chat. The code is public; this is not.
+docs/
+design/
+CLAUDE.md
+.claude/
+
+# The usual
+node_modules/
+dist/
+.DS_Store
+.env
+.env.*
