@@ -1,0 +1,51 @@
+import { createContext, useContext } from "react";
+import { formAt, type Desk } from "../lib/proof-desk";
+import type { MediaKind } from "../lib/proof-files";
+import { isGuarded, type FormAction, type FormState } from "../lib/proof-form";
+
+/* Det billetten og bevisskjemaet får fra skranken (ProofDesk). Skjemaene ligger der, over
+   sidene, så de står som han forlot dem når en billett lukkes og åpnes igjen. */
+
+/** En fil han har valgt. Adressen til forhåndsvisningen er også det vi kjenner fila på:
+    filnavnet kan være privat og brukes ikke til noe. */
+export type Chosen = { id: string; size: number; kind: MediaKind; file: File; url: string };
+
+/** Det han selv gjør i skjemaet. Resten er det budet som sier fra om. */
+export type Edit = Extract<FormAction<Chosen>, { type: "picked" | "removed" | "text" | "shared" }>;
+
+export type ProofDeskValue = {
+  desk: Desk<Chosen>;
+  edit: (n: number, action: Edit) => void;
+  /** LEVER BEVISET og PRØV IGJEN. Er en levering alt i gang, skjer ingenting. */
+  send: (n: number) => void;
+  /** AVBRYT. */
+  cancel: (n: number) => void;
+};
+
+export const ProofDeskContext = createContext<ProofDeskValue | null>(null);
+
+export type ProofFormValue = {
+  state: FormState<Chosen>;
+  edit: (action: Edit) => void;
+  send: () => void;
+  cancel: () => void;
+};
+
+/** Skjemaet for én måned, og det han kan gjøre med det. */
+export function useProofForm(n: number): ProofFormValue {
+  const value = useContext(ProofDeskContext);
+  if (!value) throw new Error("useProofForm brukt utenfor ProofDesk");
+  return {
+    state: formAt(value.desk, n),
+    edit: (action) => value.edit(n, action),
+    send: () => value.send(n),
+    cancel: () => value.cancel(n),
+  };
+}
+
+/** Er beviset for denne måneden på vei opp akkurat nå? Uten skranken (bryteren er av) er
+    ingenting det. */
+export function useSending(n: number | null): boolean {
+  const value = useContext(ProofDeskContext);
+  return value != null && n != null && isGuarded(formAt(value.desk, n));
+}

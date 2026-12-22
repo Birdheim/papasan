@@ -1,0 +1,4 @@
+[
+  { "month": 1, "title": "Tittel", "text": "Tekst", "place": "Sted", "typeface": "Skrift" },
+  { "month": 2, "title": "Tittel", "text": "Tekst" }
+]

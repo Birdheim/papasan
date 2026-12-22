@@ -1,0 +1,1157 @@
+import { Timestamp } from "firebase/firestore/lite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NoContactError } from "../types";
+import {
+  DeliveryCancelled,
+  DeliveryRefused,
+  deliver,
+  fileUrl,
+  loadProofContent,
+  shareProof,
+  stampProof,
+  type DeliveryProgress,
+} from "./proof";
+import { PATIENCE_MS } from "./server";
+
+/* Firebase er byttet ut. Storage er en liksomtjeneste der testen selv bestemmer hvor langt en
+   opplasting er kommet og hvordan den ender, og Firestore husker hva den ble bedt om.
+   Slik kan det som ikke lar seg framkalle mot emulatorene, prøves: nett som svikter midtveis,
+   AVBRYT akkurat idet beviset skrives, en opplasting som blir hengende, og en fil som dukker
+   opp på serveren etter at den er forsøkt slettet. */
+
+type Fields = Record<string, unknown>;
+
+const NOW = { serverens: "tidspunkt" };
+
+const fake = vi.hoisted(() => {
+  /** Én opplasting. Testen flytter den fram, fullfører den eller lar den feile. */
+  class Task {
+    path: string;
+    file: File;
+    metadata: { contentType?: string };
+    cancelled = false;
+    /** Henger slik Storage kan: tar imot cancel(), men gir seg aldri. */
+    deaf = false;
+    private finished = false;
+    private observers: ((snapshot: { bytesTransferred: number }) => void)[] = [];
+    /** Alle som noen gang har lyttet. */
+    private ever: ((snapshot: { bytesTransferred: number }) => void)[] = [];
+    private resolve!: () => void;
+    private reject!: (error: unknown) => void;
+    private settled: Promise<void>;
+
+    constructor(path: string, file: File, metadata: { contentType?: string }) {
+      this.path = path;
+      this.file = file;
+      this.metadata = metadata;
+      this.settled = new Promise((resolve, reject) => {
+        this.resolve = resolve;
+        this.reject = reject;
+      });
+      this.settled.catch(() => {});
+    }
+    on(_event: string, observer: (snapshot: { bytesTransferred: number }) => void) {
+      this.observers.push(observer);
+      this.ever.push(observer);
+      return () => {
+        this.observers = this.observers.filter((other) => other !== observer);
+      };
+    }
+    get listeners() {
+      return this.observers.length;
+    }
+    then(done: () => void, failed: (error: unknown) => void) {
+      return this.settled.then(done, failed);
+    }
+    cancel() {
+      /* Som i Storage: en opplasting som er ferdig, kan ikke avbrytes. */
+      if (this.finished) return false;
+      this.cancelled = true;
+      if (!this.deaf) this.reject(Object.assign(new Error("avbrutt"), { code: "storage/canceled" }));
+      return true;
+    }
+    progress(bytes: number) {
+      for (const observer of this.observers) observer({ bytesTransferred: bytes });
+    }
+    /** En melding som var på vei da vi sluttet å lytte: Storage sender dem litt etterpå. */
+    late(bytes: number) {
+      for (const observer of this.ever) observer({ bytesTransferred: bytes });
+    }
+    finish() {
+      this.finished = true;
+      this.progress(this.file.size);
+      this.resolve();
+    }
+    fail(code: string) {
+      this.reject(Object.assign(new Error("melding som ikke skal skrives noe sted"), { code }));
+    }
+  }
+
+  const state = {
+    Task,
+    tasks: [] as Task[],
+    deleted: [] as string[],
+    /** Så mange ganger svarer slettingen av en sti at fila ikke finnes, før den går bra. */
+    notFound: new Map<string, number>(),
+    /** Hentingen av Storage feiler med denne. */
+    loadFails: null as unknown,
+    loads: 0,
+    storage: { maxUploadRetryTime: 600_000 },
+    /** Det Firestore ble bedt om, i rekkefølge. */
+    asked: [] as { what: string; path: string; fields?: Record<string, unknown> }[],
+    documents: new Map<string, Record<string, unknown>>(),
+    /** Det som feiler, med koden det feiler med. Nøkkelen er stien, "commit" for skrivingen
+        av beviset, eller "update proofs/02" for bare én slags spørsmål. Koden "aldri" gir et
+        spørsmål som aldri får svar. */
+    fails: new Map<string, string>(),
+    /** Skrivingen av beviset blir hengende til testen slipper den. */
+    holdCommit: null as null | { release: () => void; fail: (code: string) => void },
+    commits: [] as { path: string; fields: Record<string, unknown> }[][],
+  };
+  return state;
+});
+
+vi.mock("../firebase", () => ({
+  db: {},
+  loadStorage: () => {
+    fake.loads++;
+    if (fake.loadFails) return Promise.reject(fake.loadFails);
+    return Promise.resolve({
+      storage: fake.storage,
+      sdk: {
+        ref: (_storage: unknown, path: string) => ({ path }),
+        uploadBytesResumable: (ref: { path: string }, file: File, metadata: { contentType?: string }) => {
+          const task = new fake.Task(ref.path, file, metadata);
+          fake.tasks.push(task);
+          return task;
+        },
+        deleteObject: (ref: { path: string }) => {
+          fake.deleted.push(ref.path);
+          const missing = fake.notFound.get(ref.path) ?? 0;
+          if (missing > 0) {
+            fake.notFound.set(ref.path, missing - 1);
+            /* Som i Storage: stien står i meldingen. Den skal ikke skrives noe sted. */
+            const message = `melding som ikke skal skrives noe sted: ${ref.path}`;
+            return Promise.reject(Object.assign(new Error(message), { code: "storage/object-not-found" }));
+          }
+          const code = fake.fails.get(ref.path);
+          return code ? Promise.reject(Object.assign(new Error("fikk ikke slettet"), { code })) : Promise.resolve();
+        },
+        getDownloadURL: (ref: { path: string }) => {
+          const code = fake.fails.get(ref.path);
+          if (code === "aldri") return new Promise<string>(() => {});
+          if (code) return Promise.reject(Object.assign(new Error("feil"), { code }));
+          return Promise.resolve(`https://filer.invalid/${ref.path}?token=t`);
+        },
+      },
+    });
+  },
+}));
+
+vi.mock("firebase/firestore/lite", async (original) => {
+  function failing(what: string, path = ""): Promise<never> | null {
+    const code = fake.fails.get(`${what} ${path}`.trim()) ?? fake.fails.get(path);
+    return code ? Promise.reject(Object.assign(new Error("melding som ikke skal skrives noe sted"), { code })) : null;
+  }
+  return {
+    Timestamp: (await original<typeof import("firebase/firestore/lite")>()).Timestamp,
+    serverTimestamp: () => NOW,
+    doc: (_db: unknown, collection: string, id: string) => ({ path: `${collection}/${id}` }),
+    getDoc: (ref: { path: string }) => {
+      fake.asked.push({ what: "get", path: ref.path });
+      return failing("get", ref.path) ?? Promise.resolve({ data: () => fake.documents.get(ref.path) });
+    },
+    setDoc: (ref: { path: string }, fields: Record<string, unknown>) => {
+      fake.asked.push({ what: "set", path: ref.path, fields });
+      return failing("set", ref.path) ?? Promise.resolve();
+    },
+    updateDoc: (ref: { path: string }, fields: Record<string, unknown>) => {
+      fake.asked.push({ what: "update", path: ref.path, fields });
+      return failing("update", ref.path) ?? Promise.resolve();
+    },
+    writeBatch: () => {
+      const writes: { path: string; fields: Record<string, unknown> }[] = [];
+      return {
+        set: (ref: { path: string }, fields: Record<string, unknown>) => writes.push({ path: ref.path, fields }),
+        commit: () => {
+          fake.commits.push(writes);
+          const failed = failing("commit");
+          if (failed) return failed;
+          if (!fake.holdCommit) return Promise.resolve();
+          return new Promise<void>((resolve, reject) => {
+            fake.holdCommit = {
+              release: resolve,
+              fail: (code) => reject(Object.assign(new Error("feil"), { code })),
+            };
+          });
+        },
+      };
+    },
+  };
+});
+
+/* Et filnavn og en tekst som aldri skal dukke opp i en sti eller i konsollen. */
+const NAME = "FILNAVN-SOM-IKKE-SKAL-VISES";
+const TEXT = "TEKST-SOM-IKKE-SKAL-VISES";
+
+function file(size: number, type = "image/png"): File {
+  return new File([new Uint8Array(size)], `${NAME}.png`, { type });
+}
+
+/** Lar alt som venter på et svar som allerede er gitt, gå videre. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+/** Utfallet av en levering, uten at testen stopper på en avvisning. */
+function outcome(done: Promise<void>): Promise<unknown> {
+  return done.then(
+    () => "levert",
+    (error: unknown) => error,
+  );
+}
+
+let logged: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  fake.tasks = [];
+  fake.deleted = [];
+  fake.notFound = new Map();
+  fake.loadFails = null;
+  fake.loads = 0;
+  fake.storage = { maxUploadRetryTime: 600_000 };
+  fake.asked = [];
+  fake.documents = new Map();
+  fake.fails = new Map();
+  fake.holdCommit = null;
+  fake.commits = [];
+  logged = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/* Tidene i src/data/proof.ts: så lenge kan en fil stå stille, og så lenge ventes det før en
+   fil som ikke fantes, prøves slettet igjen. */
+const STILL_MS = 150_000;
+const TIDY_AGAIN_MS = [5_000, 30_000];
+
+/** Siden, slik leveringen ser den: om den er framme, og hvem som vil vite når det endrer seg. */
+function page(state: "visible" | "hidden" = "visible") {
+  const listeners = new Set<() => void>();
+  const document = {
+    visibilityState: state,
+    addEventListener: (event: string, listener: () => void) => {
+      if (event === "visibilitychange") listeners.add(listener);
+    },
+    removeEventListener: (_event: string, listener: () => void) => {
+      listeners.delete(listener);
+    },
+  };
+  vi.stubGlobal("document", document);
+  return {
+    listeners,
+    turn(to: "visible" | "hidden") {
+      document.visibilityState = to;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+/** Alt som er skrevet i konsollen, uansett hvor. */
+function consoles() {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  return () => [...logged.mock.calls, ...log.mock.calls, ...warn.mock.calls];
+}
+
+describe("deliver", () => {
+  it("laster opp én fil om gangen, til proof/{måned}/{tilfeldig navn}, med typen fra fila", async () => {
+    const delivery = deliver(3, { files: [file(100, "image/jpeg"), file(200, "video/mp4")], text: TEXT, shared: false }, () => {});
+    await settle();
+    expect(fake.tasks).toHaveLength(1);
+    expect(fake.tasks[0].metadata).toEqual({ contentType: "image/jpeg" });
+    fake.tasks[0].finish();
+    await settle();
+    expect(fake.tasks).toHaveLength(2);
+    expect(fake.tasks[1].metadata).toEqual({ contentType: "video/mp4" });
+    fake.tasks[1].finish();
+    await delivery.done;
+
+    const paths = fake.tasks.map((task) => task.path);
+    for (const path of paths) expect(path).toMatch(/^proof\/03\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(new Set(paths).size).toBe(2);
+    expect(paths.join()).not.toContain(NAME);
+  });
+
+  it("skriver innholdet og leveringen i én omgang, først når alle filene er oppe", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200, "video/mp4")], text: TEXT, shared: true }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    fake.tasks[1].finish();
+    await delivery.done;
+
+    expect(fake.commits).toHaveLength(1);
+    expect(fake.commits[0]).toEqual([
+      {
+        path: "proofContents/01",
+        fields: {
+          text: TEXT,
+          files: [
+            { path: fake.tasks[0].path, type: "image/png", size: 100 },
+            { path: fake.tasks[1].path, type: "video/mp4", size: 200 },
+          ],
+        },
+      },
+      { path: "proofs/01", fields: { deliveredAt: NOW, shared: true } },
+    ]);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("melder framdrift som summen over alle filene, fra null til alt", async () => {
+    const seen: DeliveryProgress[] = [];
+    const delivery = deliver(1, { files: [file(100), file(300)], text: "", shared: false }, (progress) => seen.push({ ...progress }));
+    expect(seen).toEqual([{ sent: 0, total: 400 }]);
+    await settle();
+    fake.tasks[0].progress(40);
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].progress(150);
+    fake.tasks[1].finish();
+    await delivery.done;
+
+    expect(seen.map((progress) => progress.sent)).toEqual([0, 40, 100, 100, 250, 400, 400]);
+    expect(seen.every((progress) => progress.total === 400)).toBe(true);
+  });
+
+  it("lar aldri framdriften gå bakover eller over totalen", async () => {
+    const seen: number[] = [];
+    const delivery = deliver(1, { files: [file(100)], text: "", shared: false }, (progress) => seen.push(progress.sent));
+    await settle();
+    fake.tasks[0].progress(60);
+    /* Etter et brudd teller Storage om igjen fra det serveren har fått. */
+    fake.tasks[0].progress(20);
+    fake.tasks[0].progress(500);
+    fake.tasks[0].finish();
+    await delivery.done;
+    expect(seen).toEqual([0, 60, 60, 100, 100, 100]);
+  });
+
+  it("gir seg etter to minutter når en opplasting har stoppet opp", async () => {
+    const delivery = deliver(1, { files: [file(100)], text: "", shared: false }, () => {});
+    await settle();
+    expect(fake.storage.maxUploadRetryTime).toBe(120_000);
+    fake.tasks[0].finish();
+    await delivery.done;
+  });
+
+  it("AVBRYT midt i en fil: stopper opplastingen, avvises med DeliveryCancelled og sletter det som kom opp", async () => {
+    const seen: number[] = [];
+    const delivery = deliver(1, { files: [file(100), file(200), file(300)], text: TEXT, shared: false }, (progress) =>
+      seen.push(progress.sent),
+    );
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].progress(50);
+    delivery.cancel();
+
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.tasks[1].cancelled).toBe(true);
+    expect(fake.tasks).toHaveLength(2);
+    expect(fake.commits).toHaveLength(0);
+    await settle();
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    /* Ingen meldinger om framdrift etter AVBRYT. */
+    expect(seen).toEqual([0, 100, 100, 150]);
+  });
+
+  it("AVBRYT mellom to filer: neste fil begynner ikke, og den første slettes", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, (progress) => {
+      if (progress.sent === 100) delivery.cancel();
+    });
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    await settle();
+    expect(fake.tasks).toHaveLength(1);
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path]);
+  });
+
+  it("AVBRYT idet den siste fila er oppe: beviset skrives ikke, og filene slettes", async () => {
+    /* Alt er meldt som sendt to ganger: først av Storage, så idet fila regnes som ferdig.
+       Det siste er rett før beviset skrives. */
+    for (const when of [1, 2]) {
+      fake.tasks = [];
+      fake.deleted = [];
+      let full = 0;
+      const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, (progress) => {
+        if (progress.sent === progress.total && ++full === when) delivery.cancel();
+      });
+      await settle();
+      fake.tasks[0].finish();
+      await settle();
+      fake.tasks[1].finish();
+      expect(await outcome(delivery.done), String(when)).toBeInstanceOf(DeliveryCancelled);
+      await settle();
+      expect(full, String(when)).toBe(when);
+      expect(fake.commits, String(when)).toHaveLength(0);
+      expect(fake.deleted, String(when)).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    }
+  });
+
+  it("en melding om framdrift som var på vei da han trykket AVBRYT, teller ikke", async () => {
+    vi.useFakeTimers();
+    const seen: number[] = [];
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, (progress) => seen.push(progress.sent));
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].progress(40);
+    delivery.cancel();
+    /* Leveringen har ikke rukket å slutte å lytte ennå. */
+    expect(fake.tasks[0].listeners).toBe(1);
+    fake.tasks[0].progress(60);
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    fake.tasks[0].late(70);
+    await settle();
+    expect(seen).toEqual([0, 40]);
+    expect(fake.tasks[0].listeners).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("AVBRYT mens Storage hentes, og hentingen feiler: DeliveryCancelled, for det var det han ba om", async () => {
+    fake.loadFails = new TypeError("Failed to fetch dynamically imported module");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    delivery.cancel();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.tasks).toHaveLength(0);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("AVBRYT før Storage er hentet: ingenting lastes opp", async () => {
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    delivery.cancel();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.tasks).toHaveLength(0);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("AVBRYT mens beviset skrives, kommer for sent: leveringen fullføres, og ingenting slettes", async () => {
+    fake.holdCommit = { release: () => {}, fail: () => {} };
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    expect(fake.commits).toHaveLength(1);
+
+    delivery.cancel();
+    fake.holdCommit.release();
+    expect(await outcome(delivery.done)).toBe("levert");
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("AVBRYT mens beviset skrives, og så svikter nettet: NoContactError, og filene får ligge", async () => {
+    /* Beviset kan ha kommet fram. Da må AVBRYT ikke få filene slettet. */
+    fake.holdCommit = { release: () => {}, fail: () => {} };
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    expect(fake.commits).toHaveLength(1);
+
+    delivery.cancel();
+    fake.holdCommit.fail("unknown");
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("nettet svikter midt i en fil: avvises med NoContactError og sletter det som kom opp", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].fail("storage/retry-limit-exceeded");
+
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("opprydningen sier aldri fra, heller ikke når den ikke får slettet", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.fails.set(fake.tasks[0].path, "storage/retry-limit-exceeded");
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].fail("storage/retry-limit-exceeded");
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.deleted).toHaveLength(2);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("et nytt forsøk begynner fra null, med nye navn", async () => {
+    const input = { files: [file(100)], text: TEXT, shared: false };
+    const first = deliver(1, input, () => {});
+    await settle();
+    fake.tasks[0].fail("storage/retry-limit-exceeded");
+    await outcome(first.done);
+
+    const seen: number[] = [];
+    const second = deliver(1, input, (progress) => seen.push(progress.sent));
+    await settle();
+    fake.tasks[1].finish();
+    await second.done;
+    expect(seen[0]).toBe(0);
+    expect(fake.tasks[1].path).not.toBe(fake.tasks[0].path);
+    expect(fake.commits).toHaveLength(1);
+  });
+
+  it("Storage nekter (storage/unauthorized): avvises med DeliveryRefused og rydder", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].fail("storage/unauthorized");
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryRefused);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("Firestore nekter (permission-denied): avvises med DeliveryRefused og rydder", async () => {
+    fake.fails.set("commit", "permission-denied");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryRefused);
+    await settle();
+    expect(fake.deleted).toEqual([fake.tasks[0].path]);
+  });
+
+  it("nettet svikter mens beviset skrives: NoContactError, og filene får ligge", async () => {
+    /* Da vet vi ikke om beviset kom fram. Slettet vi filene, kunne et bevis stått uten bilder. */
+    fake.fails.set("commit", "unknown");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("skrivingen av beviset får aldri svar: NoContactError etter fristen, og filene får ligge", async () => {
+    vi.useFakeTimers();
+    fake.holdCommit = { release: () => {}, fail: () => {} };
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    const ended = outcome(delivery.done);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(PATIENCE_MS);
+    expect(await ended).toBeInstanceOf(NoContactError);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("Storage lar seg ikke hente: NoContactError, og ingenting å rydde", async () => {
+    fake.loadFails = new TypeError("Failed to fetch dynamically imported module");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    expect(fake.tasks).toHaveLength(0);
+    expect(fake.deleted).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("en feil som ikke er nettet: NoContactError, og koden, bare koden, skrives", async () => {
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await settle();
+    fake.tasks[0].fail("storage/quota-exceeded");
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    expect(logged.mock.calls).toEqual([["storage/quota-exceeded"]]);
+  });
+
+  it("nekter uten å spørre serveren når det er ingen filer, over tjue filer eller over 2000 tegn", async () => {
+    const onProgress = vi.fn();
+    const twentyOne = Array.from({ length: 21 }, () => file(1));
+    expect(await outcome(deliver(1, { files: [], text: "", shared: false }, onProgress).done)).toBeInstanceOf(DeliveryRefused);
+    expect(await outcome(deliver(1, { files: twentyOne, text: "", shared: false }, onProgress).done)).toBeInstanceOf(DeliveryRefused);
+    expect(await outcome(deliver(1, { files: [file(1)], text: "a".repeat(2001), shared: false }, onProgress).done)).toBeInstanceOf(
+      DeliveryRefused,
+    );
+    expect(fake.loads).toBe(0);
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it("tar tjue filer og 2000 tegn", async () => {
+    const twenty = Array.from({ length: 20 }, () => file(1));
+    const delivery = deliver(12, { files: twenty, text: "a".repeat(2000), shared: false }, () => {});
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      fake.tasks[i].finish();
+    }
+    await delivery.done;
+    expect(fake.commits[0][0].path).toBe("proofContents/12");
+    expect(fake.commits[0][0].fields.files).toHaveLength(20);
+  });
+
+  it("skriver aldri filnavn eller tekst i konsollen", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const code of ["storage/unauthorized", "storage/quota-exceeded", "storage/retry-limit-exceeded", "storage/unknown"]) {
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+      await settle();
+      fake.tasks.at(-1)!.fail(code);
+      await outcome(delivery.done);
+    }
+    const written = JSON.stringify([logged.mock.calls, log.mock.calls, warn.mock.calls]);
+    expect(written).not.toContain(NAME);
+    expect(written).not.toContain(TEXT);
+    expect(written).not.toContain("proof/");
+    expect(written).not.toContain("melding");
+  });
+});
+
+describe("deliver: en fil som står stille", () => {
+  /** Første fil er oppe, og den andre henger: den sender ingenting, og gir seg aldri. */
+  async function hanging(onProgress: (progress: DeliveryProgress) => void = () => {}) {
+    const delivery = deliver(1, { files: [file(100), file(200), file(300)], text: TEXT, shared: false }, onProgress);
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[1].deaf = true;
+    return { delivery, ended };
+  }
+
+  it("gir NoContactError når fila har stått stille for lenge, og rydder det som var begynt", async () => {
+    vi.useFakeTimers();
+    const { ended } = await hanging();
+
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+    expect(fake.deleted).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    /* Opplastingen blir bedt om å gi seg, selv om den ikke hører etter. */
+    expect(fake.tasks[1].cancelled).toBe(true);
+    expect(fake.tasks).toHaveLength(2);
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("venter lenger enn Storage selv, som gir seg etter STALL_MS", async () => {
+    vi.useFakeTimers();
+    await hanging();
+    expect(STILL_MS).toBeGreaterThan(fake.storage.maxUploadRetryTime);
+  });
+
+  it("begynner å telle på nytt hver gang fila rører på seg", async () => {
+    vi.useFakeTimers();
+    const { ended } = await hanging();
+
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    fake.tasks[1].progress(50);
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    fake.tasks[1].progress(60);
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+  });
+
+  it("teller for hver fil for seg", async () => {
+    vi.useFakeTimers();
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+  });
+
+  it("begynner å telle på nytt når siden kommer fram igjen", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const { ended } = await hanging();
+    expect(screen.listeners.size).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    screen.turn("hidden");
+    screen.turn("visible");
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    expect(screen.listeners.size).toBe(0);
+  });
+
+  it("gir seg ikke mens siden er skjult: bak en låst skjerm står opplastingen også stille", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const { ended } = await hanging();
+
+    screen.turn("hidden");
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(ended).not.toHaveBeenCalled();
+    expect(fake.tasks[1].cancelled).toBe(false);
+    expect(fake.deleted).toEqual([]);
+
+    /* Framme igjen får opplastingen en ny, hel frist. */
+    screen.turn("visible");
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+  });
+
+  it("en levering som har ligget skjult lenger enn fristen, kan fortsatt bli ferdig", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const { delivery, ended } = await hanging();
+
+    screen.turn("hidden");
+    await vi.advanceTimersByTimeAsync(2 * STILL_MS);
+    screen.turn("visible");
+    fake.tasks[1].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[2].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("levert");
+    await delivery.done;
+    expect(fake.commits).toHaveLength(1);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("er over når fristen er ute: det opplastingen gjør etterpå, teller ikke, og beviset skrives ikke", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const seen: number[] = [];
+    const { ended } = await hanging((progress) => seen.push(progress.sent));
+    fake.tasks[1].progress(50);
+    await vi.advanceTimersByTimeAsync(STILL_MS);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    expect(seen).toEqual([0, 100, 100, 150]);
+    expect(fake.tasks[1].listeners).toBe(0);
+
+    /* Opplastingen våkner: melder framdrift, også til den som har sluttet å lytte, og blir ferdig. */
+    fake.tasks[1].progress(180);
+    fake.tasks[1].late(190);
+    fake.tasks[1].finish();
+    fake.tasks[1].late(200);
+    screen.turn("hidden");
+    screen.turn("visible");
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+
+    expect(seen).toEqual([0, 100, 100, 150]);
+    expect(fake.tasks).toHaveLength(2);
+    expect(fake.commits).toHaveLength(0);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("AVBRYT mens fila henger: avvises med DeliveryCancelled med en gang, og rydder", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const { delivery, ended } = await hanging();
+    await vi.advanceTimersByTimeAsync(STILL_MS - 1);
+
+    delivery.cancel();
+    /* Ingen tid har gått: det er nok at det som alt er avgjort, får gå videre. */
+    await settle();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.tasks[1].cancelled).toBe(true);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(fake.commits).toHaveLength(0);
+
+    /* Klokka og lyttingen er borte: ingenting skjer når fristen ellers ville vært ute. */
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.listeners.size).toBe(0);
+    expect(fake.tasks[1].listeners).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(fake.deleted).toHaveLength(2);
+  });
+
+  it("AVBRYT etter at fristen er ute, gjør ingenting", async () => {
+    vi.useFakeTimers();
+    const { delivery, ended } = await hanging();
+    await vi.advanceTimersByTimeAsync(STILL_MS);
+    delivery.cancel();
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(NoContactError);
+    expect(fake.deleted).toHaveLength(2);
+  });
+
+  it("etter en vanlig levering er klokka og lyttingen borte", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    const seen: number[] = [];
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, (progress) => seen.push(progress.sent));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(screen.listeners.size).toBe(1);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[1].finish();
+    await delivery.done;
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.listeners.size).toBe(0);
+    expect(fake.tasks.map((task) => task.listeners)).toEqual([0, 0]);
+    const reported = seen.length;
+    screen.turn("hidden");
+    screen.turn("visible");
+    fake.tasks[1].late(150);
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(seen).toHaveLength(reported);
+    expect(fake.commits).toHaveLength(1);
+    expect(fake.deleted).toEqual([]);
+    expect(fake.tasks.every((task) => !task.cancelled)).toBe(true);
+  });
+
+  it("klokka og lyttingen er borte også når leveringen feiler eller blir nektet", async () => {
+    vi.useFakeTimers();
+    const screen = page();
+    for (const code of ["storage/retry-limit-exceeded", "storage/unauthorized", "storage/quota-exceeded"]) {
+      const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+      const ended = outcome(delivery.done);
+      await vi.advanceTimersByTimeAsync(0);
+      fake.tasks.at(-1)!.fail(code);
+      await ended;
+      await settle();
+      expect(vi.getTimerCount(), code).toBe(0);
+      expect(screen.listeners.size, code).toBe(0);
+      expect(fake.tasks.at(-1)!.listeners, code).toBe(0);
+    }
+  });
+
+  it("klokka går ikke mens beviset skrives", async () => {
+    vi.useFakeTimers();
+    fake.holdCommit = { release: () => {}, fail: () => {} };
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    /* Bare fristen for selve skrivingen står igjen. */
+    expect(vi.getTimerCount()).toBe(1);
+    fake.holdCommit.release();
+    await delivery.done;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("skriver ingenting i konsollen, verken når fristen er ute eller etterpå", async () => {
+    vi.useFakeTimers();
+    const written = consoles();
+    await hanging();
+    fake.notFound.set(fake.tasks[1].path, 9);
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(written()).toEqual([]);
+  });
+});
+
+describe("deliver: opprydningen når en fil ikke finnes ennå", () => {
+  /** AVBRYT midt i den andre fila. Slettingen av den svarer «finnes ikke» så mange ganger. */
+  async function cancelledLate(missing: number) {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {});
+    const ended = outcome(delivery.done);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    const [first, second] = fake.tasks.map((task) => task.path);
+    fake.notFound.set(second, missing);
+    delivery.cancel();
+    expect(await ended).toBeInstanceOf(DeliveryCancelled);
+    await settle();
+    return { first, second };
+  }
+
+  it("prøver igjen etter fem sekunder, og gir seg når fila er slettet", async () => {
+    vi.useFakeTimers();
+    const written = consoles();
+    const { first, second } = await cancelledLate(1);
+    expect(fake.deleted).toEqual([first, second]);
+
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0] - 1);
+    expect(fake.deleted).toEqual([first, second]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.deleted).toEqual([first, second, second]);
+
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * TIDY_AGAIN_MS[1]);
+    expect(fake.deleted).toHaveLength(3);
+    expect(written()).toEqual([]);
+  });
+
+  it("prøver en siste gang et halvt minutt senere", async () => {
+    vi.useFakeTimers();
+    const { first, second } = await cancelledLate(2);
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0]);
+    expect(fake.deleted).toEqual([first, second, second]);
+
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[1] - 1);
+    expect(fake.deleted).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.deleted).toEqual([first, second, second, second]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gir seg stille etter tre forsøk", async () => {
+    vi.useFakeTimers();
+    const written = consoles();
+    const { first, second } = await cancelledLate(99);
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0] + TIDY_AGAIN_MS[1]);
+    expect(fake.deleted).toEqual([first, second, second, second]);
+
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(100 * TIDY_AGAIN_MS[1]);
+    expect(fake.deleted).toHaveLength(4);
+    expect(written()).toEqual([]);
+  });
+
+  it("venter ikke på noe når fila ble slettet med en gang", async () => {
+    vi.useFakeTimers();
+    const { first, second } = await cancelledLate(0);
+    expect(fake.deleted).toEqual([first, second]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("prøver ikke igjen etter andre feil enn at fila ikke finnes", async () => {
+    vi.useFakeTimers();
+    const written = consoles();
+    for (const code of ["storage/unauthorized", "storage/retry-limit-exceeded", "storage/unknown", "auth/network-request-failed"]) {
+      fake.deleted = [];
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+      const ended = outcome(delivery.done);
+      await vi.advanceTimersByTimeAsync(0);
+      fake.fails.set(fake.tasks.at(-1)!.path, code);
+      delivery.cancel();
+      await ended;
+      await settle();
+      expect(fake.deleted, code).toHaveLength(1);
+      expect(vi.getTimerCount(), code).toBe(0);
+    }
+    expect(written()).toEqual([]);
+  });
+
+  it("en feil etter «finnes ikke» avslutter forsøkene", async () => {
+    vi.useFakeTimers();
+    const { first, second } = await cancelledLate(1);
+    fake.fails.set(second, "storage/unauthorized");
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0]);
+    expect(fake.deleted).toEqual([first, second, second]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gjelder hver fil for seg", async () => {
+    vi.useFakeTimers();
+    const delivery = deliver(1, { files: [file(100), file(200), file(300)], text: TEXT, shared: false }, () => {});
+    const ended = outcome(delivery.done);
+    for (let i = 0; i < 2; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+      fake.tasks[i].finish();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    const [a, b, c] = fake.tasks.map((task) => task.path);
+    fake.notFound.set(b, 1);
+    fake.notFound.set(c, 2);
+    delivery.cancel();
+    await ended;
+    await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0] + TIDY_AGAIN_MS[1]);
+    expect(fake.deleted).toEqual([a, b, c, b, c, c]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gjelder all opprydning: når Storage nekter, når Firestore nekter, når nettet svikter, og når fila sto stille", async () => {
+    vi.useFakeTimers();
+    const written = consoles();
+    const endings: Record<string, () => Promise<void>> = {
+      "Storage nekter": async () => fake.tasks.at(-1)!.fail("storage/unauthorized"),
+      "nettet svikter": async () => fake.tasks.at(-1)!.fail("storage/retry-limit-exceeded"),
+      "fila sto stille": async () => {
+        fake.tasks.at(-1)!.deaf = true;
+        await vi.advanceTimersByTimeAsync(STILL_MS);
+      },
+      "Firestore nekter": async () => {
+        fake.fails.set("commit", "permission-denied");
+        fake.tasks.at(-1)!.finish();
+      },
+    };
+    for (const [name, end] of Object.entries(endings)) {
+      fake.deleted = [];
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {});
+      const ended = outcome(delivery.done);
+      await vi.advanceTimersByTimeAsync(0);
+      const path = fake.tasks.at(-1)!.path;
+      fake.notFound.set(path, 1);
+      await end();
+      expect(await ended, name).not.toBe("levert");
+      await settle();
+      expect(fake.deleted, name).toEqual([path]);
+      await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0]);
+      expect(fake.deleted, name).toEqual([path, path]);
+      expect(vi.getTimerCount(), name).toBe(0);
+    }
+    /* Koden for at Storage nektet opplastingen, skrives ikke: det er et svar. Ingenting annet heller. */
+    expect(written()).toEqual([]);
+  });
+});
+
+describe("loadProofContent", () => {
+  const stored: Fields = { text: "Tekst", files: [{ path: "proof/02/a", type: "image/png", size: 5 }] };
+
+  it("leser proofContents/{måned} med to sifre", async () => {
+    fake.documents.set("proofContents/02", stored);
+    await expect(loadProofContent(2)).resolves.toEqual(stored);
+    expect(fake.asked).toEqual([{ what: "get", path: "proofContents/02" }]);
+  });
+
+  it("gir null når serveren nekter, når dokumentet mangler, og når det ikke er et bevis", async () => {
+    await expect(loadProofContent(2)).resolves.toBeNull();
+    fake.documents.set("proofContents/02", { text: "Tekst" });
+    await expect(loadProofContent(2)).resolves.toBeNull();
+    fake.documents.set("proofContents/02", stored);
+    fake.fails.set("proofContents/02", "permission-denied");
+    await expect(loadProofContent(2)).resolves.toBeNull();
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("kaster NoContactError når serveren ikke kan nås", async () => {
+    fake.fails.set("proofContents/02", "unavailable");
+    await expect(loadProofContent(2)).rejects.toBeInstanceOf(NoContactError);
+  });
+});
+
+describe("fileUrl", () => {
+  it("gir adressen Storage svarer med", async () => {
+    await expect(fileUrl("proof/02/a")).resolves.toBe("https://filer.invalid/proof/02/a?token=t");
+  });
+
+  it("kaster NoContactError når Storage ikke kan nås, uten å skrive noe", async () => {
+    fake.fails.set("proof/02/a", "storage/retry-limit-exceeded");
+    await expect(fileUrl("proof/02/a")).rejects.toBeInstanceOf(NoContactError);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("kaster NoContactError når Storage ikke lar seg hente", async () => {
+    fake.loadFails = new TypeError("Failed to fetch dynamically imported module");
+    await expect(fileUrl("proof/02/a")).rejects.toBeInstanceOf(NoContactError);
+  });
+
+  it("kaster NoContactError og skriver koden, bare koden, når Storage nekter eller fila mangler", async () => {
+    for (const code of ["storage/unauthorized", "storage/object-not-found"]) {
+      fake.fails.set("proof/02/a", code);
+      await expect(fileUrl("proof/02/a")).rejects.toBeInstanceOf(NoContactError);
+      expect(logged).toHaveBeenLastCalledWith(code);
+    }
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("proof/02");
+  });
+
+  it("gir opp etter fristen når Storage aldri svarer", async () => {
+    vi.useFakeTimers();
+    fake.fails.set("proof/02/a", "aldri");
+    const ended = fileUrl("proof/02/a").catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(PATIENCE_MS - 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await ended).toBeInstanceOf(NoContactError);
+  });
+});
+
+describe("shareProof", () => {
+  it("setter shared til sann, og ingenting annet", async () => {
+    await shareProof(2);
+    expect(fake.asked).toEqual([{ what: "update", path: "proofs/02", fields: { shared: true } }]);
+  });
+
+  it("går bra når serveren nekter fordi beviset allerede er delt", async () => {
+    fake.fails.set("update proofs/02", "permission-denied");
+    fake.documents.set("proofs/02", { deliveredAt: Timestamp.fromMillis(0), shared: true });
+    await expect(shareProof(2)).resolves.toBeUndefined();
+    expect(fake.asked.map((request) => request.what)).toEqual(["update", "get"]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("kaster NoContactError og skriver koden når serveren nekter og beviset ikke er delt", async () => {
+    fake.fails.set("update proofs/02", "permission-denied");
+    fake.documents.set("proofs/02", { deliveredAt: Timestamp.fromMillis(0), shared: false });
+    await expect(shareProof(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(logged.mock.calls).toEqual([["firestore/permission-denied"]]);
+  });
+
+  it("kaster NoContactError når serveren nekter og det ikke finnes noe bevis", async () => {
+    fake.fails.set("update proofs/02", "permission-denied");
+    await expect(shareProof(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(fake.asked.map((request) => request.what)).toEqual(["update", "get"]);
+  });
+
+  it("kaster NoContactError når serveren nekter, og lesingen etterpå ikke når fram", async () => {
+    fake.fails.set("update proofs/02", "permission-denied");
+    fake.fails.set("get proofs/02", "unavailable");
+    await expect(shareProof(2)).rejects.toBeInstanceOf(NoContactError);
+  });
+
+  it("kaster NoContactError når serveren nekter både skrivingen og lesingen", async () => {
+    fake.fails.set("proofs/02", "permission-denied");
+    await expect(shareProof(2)).rejects.toBeInstanceOf(NoContactError);
+  });
+
+  it("kaster NoContactError når serveren ikke kan nås", async () => {
+    fake.fails.set("proofs/02", "unknown");
+    await expect(shareProof(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(fake.asked).toHaveLength(1);
+    expect(logged).not.toHaveBeenCalled();
+  });
+});
+
+describe("stampProof", () => {
+  it("skriver stempel, kommentar og serverens tidspunkt, og erstatter hele dokumentet", async () => {
+    await stampProof(7, { stamp: "tvilsomt", comment: "Kommentar" });
+    expect(fake.asked).toEqual([
+      { what: "set", path: "reactions/07", fields: { stamp: "tvilsomt", comment: "Kommentar", stampedAt: NOW } },
+    ]);
+  });
+
+  it("kaster NoContactError og skriver koden når serveren nekter", async () => {
+    fake.fails.set("reactions/07", "permission-denied");
+    await expect(stampProof(7, { stamp: "raatt", comment: TEXT })).rejects.toBeInstanceOf(NoContactError);
+    expect(logged.mock.calls).toEqual([["firestore/permission-denied"]]);
+  });
+
+  it("kaster NoContactError når serveren ikke kan nås", async () => {
+    fake.fails.set("reactions/07", "deadline-exceeded");
+    await expect(stampProof(7, { stamp: "raatt", comment: "" })).rejects.toBeInstanceOf(NoContactError);
+    expect(logged).not.toHaveBeenCalled();
+  });
+});
+
+describe("feilene fra en levering", () => {
+  it("er tre forskjellige, så skjermen kan skille dem", () => {
+    expect(new DeliveryCancelled()).not.toBeInstanceOf(DeliveryRefused);
+    expect(new DeliveryRefused()).not.toBeInstanceOf(DeliveryCancelled);
+    expect(new DeliveryRefused()).not.toBeInstanceOf(NoContactError);
+    expect(new DeliveryCancelled()).not.toBeInstanceOf(NoContactError);
+  });
+});

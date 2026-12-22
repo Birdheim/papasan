@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import type { ProofStatus, Reaction, Role, TourMonth } from "../types";
+import { ROLES } from "../types";
+import { stubParts } from "./stub";
+
+const challenge = { title: "Test januar", text: "Tekst" };
+const delivered = new Date("2027-01-20T12:00:00Z");
+const unshared: ProofStatus = { deliveredAt: delivered, shared: false };
+const shared: ProofStatus = { deliveredAt: delivered, shared: true };
+const reaction: Reaction = { stamp: "godkjent", comment: "Tekst", stampedAt: new Date("2027-01-21T12:00:00Z") };
+
+function month(proof: ProofStatus | null = null, stamped: Reaction | null = null): TourMonth {
+  return { n: 1, challenge, proof, reaction: stamped };
+}
+
+const audience: Role[] = ["mor", "minstemann"];
+const others: Role[] = ["herman", "mor", "minstemann"];
+
+describe("stubParts med bryteren av", () => {
+  it("ingen har noen talong, uansett rolle og uansett hva som er levert", () => {
+    const months = [month(), month(unshared), month(shared), month(shared, reaction)];
+    for (const role of ROLES) {
+      for (const m of months) expect(stubParts(m, role, false)).toBeNull();
+    }
+  });
+});
+
+describe("stubParts med bryteren på", () => {
+  it("en låst billett har ingen talong", () => {
+    for (const role of ROLES) {
+      expect(stubParts({ n: 1, challenge: null, proof: null, reaction: null }, role, true)).toBeNull();
+      expect(stubParts({ n: 1, challenge: null, proof: shared, reaction }, role, true)).toBeNull();
+    }
+  });
+
+  it("åpen måned uten bevis: Papasan får skjemaet, og ikke noe annet", () => {
+    expect(stubParts(month(), "papasan", true)).toEqual({
+      form: true,
+      sharing: null,
+      content: false,
+      reaction: false,
+      stampForm: false,
+    });
+  });
+
+  it("åpen måned uten bevis: de andre får ingenting", () => {
+    for (const role of others) expect(stubParts(month(), role, true)).toBeNull();
+  });
+
+  it("Papasan, levert men ikke delt: beviset sitt, og knappen for å dele", () => {
+    expect(stubParts(month(unshared), "papasan", true)).toEqual({
+      form: false,
+      sharing: "private",
+      content: true,
+      reaction: false,
+      stampForm: false,
+    });
+  });
+
+  it("Papasan, delt: beviset sitt og at det er delt, og stempelet når det finnes", () => {
+    expect(stubParts(month(shared), "papasan", true)).toEqual({
+      form: false,
+      sharing: "shared",
+      content: true,
+      reaction: false,
+      stampForm: false,
+    });
+    expect(stubParts(month(shared, reaction), "papasan", true)).toEqual({
+      form: false,
+      sharing: "shared",
+      content: true,
+      reaction: true,
+      stampForm: false,
+    });
+  });
+
+  it("ikke delt: Herman, mor og minstemann ser ingenting mer enn GJORT", () => {
+    for (const role of others) expect(stubParts(month(unshared), role, true)).toBeNull();
+  });
+
+  it("delt: mor og minstemann ser beviset, og stempelet når det finnes", () => {
+    for (const role of audience) {
+      expect(stubParts(month(shared), role, true)).toEqual({
+        form: false,
+        sharing: null,
+        content: true,
+        reaction: false,
+        stampForm: false,
+      });
+      expect(stubParts(month(shared, reaction), role, true)?.reaction).toBe(true);
+    }
+  });
+
+  it("delt: Herman ser beviset og får stemple, første gang og på nytt", () => {
+    expect(stubParts(month(shared), "herman", true)).toEqual({
+      form: false,
+      sharing: null,
+      content: true,
+      reaction: false,
+      stampForm: true,
+    });
+    expect(stubParts(month(shared, reaction), "herman", true)).toEqual({
+      form: false,
+      sharing: null,
+      content: true,
+      reaction: true,
+      stampForm: true,
+    });
+  });
+
+  it("bare Papasan får skjemaet og delingen, og bare Herman får stemple", () => {
+    const months = [month(), month(unshared), month(shared), month(shared, reaction)];
+    for (const role of ROLES) {
+      for (const m of months) {
+        const parts = stubParts(m, role, true);
+        if (role !== "papasan") {
+          expect(parts?.form ?? false).toBe(false);
+          expect(parts?.sharing ?? null).toBeNull();
+        }
+        if (role !== "herman") expect(parts?.stampForm ?? false).toBe(false);
+      }
+    }
+  });
+
+  it("skjemaet og beviset står aldri samtidig", () => {
+    const months = [month(), month(unshared), month(shared), month(shared, reaction)];
+    for (const role of ROLES) {
+      for (const m of months) {
+        const parts = stubParts(m, role, true);
+        if (parts) expect(parts.form && parts.content).toBe(false);
+      }
+    }
+  });
+});

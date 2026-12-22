@@ -10,3 +10,13 @@ dist/
 .DS_Store
 .env
 .env.*
+
+# Firebase: utfordringene, nøkkelfiler og logger skal aldri inn i git
+challenges.local.json
+*.local.json
+service-account*.json
+serviceAccount*.json
+*firebase-adminsdk*.json
+papasan-4b957-*.json
+*-debug.log
+.firebase/

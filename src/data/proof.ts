@@ -1,0 +1,251 @@
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore/lite";
+import type { UploadTask } from "firebase/storage";
+import { db, loadStorage, type StorageKit } from "../firebase";
+import { two } from "../lib/tour";
+import { NoContactError, type ProofContent, type ProofFile, type Stamp } from "../types";
+import { proofContentFrom, proofFrom } from "./parse";
+import { REFUSED, ask, codeOf, noContact } from "./server";
+
+/* Beviset: innholdet, filene, levering, deling og Hermans stempel.
+   Filene ligger i Storage, på proof/{måned}/{tilfeldig navn}. Navnet på fila fra telefonen
+   brukes aldri: det kan si noe privat. Storage hentes for seg (loadStorage), så denne fila
+   kan lastes sammen med resten av siden uten å dra det med seg.
+   Ingenting her skriver et filnavn, en tekst eller en adresse i konsollen. Bare koder. */
+
+/** Så langt er leveringen kommet, i byte. */
+export type DeliveryProgress = { sent: number; total: number };
+
+/** En levering som er i gang. */
+export type Delivery = {
+  /** Ferdig når alt er lastet opp og beviset er skrevet. Avvises med NoContactError når nettet
+      svikter, med DeliveryCancelled når cancel() ble kalt, og med DeliveryRefused når serveren nekter. */
+  done: Promise<void>;
+  cancel(): void;
+};
+
+/** Leveringen ble avbrutt med cancel(). */
+export class DeliveryCancelled extends Error {}
+
+/** Serveren tok ikke imot beviset, for eksempel fordi måneden allerede er levert. */
+export class DeliveryRefused extends Error {}
+
+/* Grensene reglene setter (firestore.rules). Det som er over, ville blitt nektet uansett,
+   så det stoppes her før noe er lastet opp. */
+const MOST_FILES = 20;
+const LONGEST_TEXT = 2000;
+
+/* Så lenge prøver en opplasting som har stoppet opp, før den gir seg. Nok til å komme
+   gjennom et bytte mellom wifi og mobilnett. Storage ville ellers prøvd i ti minutter. */
+const STALL_MS = 2 * 60 * 1000;
+
+/* Så lenge kan en fil stå helt stille før leveringen selv gir opp. Storage kan bli hengende
+   uten å gi seg: må innloggingen fornyes akkurat mens nettet er borte, sender den ingenting
+   mer, feiler aldri og lar seg ikke avbryte. Et halvt minutt mer enn STALL_MS, så Storage
+   rekker å gi opp på sin egen måte først når den kan. */
+const STILL_MS = STALL_MS + 30 * 1000;
+
+/* Ventetidene før en fil som ikke fantes, prøves slettet på nytt. Blir en opplasting avbrutt
+   mens den siste biten er på vei, finnes ikke fila idet vi rydder, men serveren kan gjøre den
+   ferdig rett etterpå. Fem sekunder rekker det vanlige. Et halvt minutt til er for en stor
+   video som serveren bruker tid på å sette sammen. Etter det er det ikke flere forsøk. */
+const TIDY_AGAIN_MS: readonly number[] = [5 * 1000, 30 * 1000];
+
+/** Som ask, men for spørsmål der et nei ikke er et svar vi kan bruke. Da er noe galt i
+    oppsettet, og koden skrives. */
+async function insist<T>(read: () => Promise<T>): Promise<T> {
+  const answer = await ask(read);
+  if (answer !== REFUSED) return answer;
+  console.error("firestore/permission-denied");
+  throw new NoContactError("permission-denied");
+}
+
+/** Innholdet i beviset, eller null når vi ikke får lese det (ikke delt, eller finnes ikke).
+    Kaster NoContactError når serveren ikke kan nås. */
+export async function loadProofContent(n: number): Promise<ProofContent | null> {
+  const answer = await ask(() => getDoc(doc(db, "proofContents", two(n))));
+  return answer === REFUSED ? null : proofContentFrom(answer.data());
+}
+
+/** En adresse bildet eller videoen kan vises fra. Kaster NoContactError når serveren ikke kan nås.
+    Adressen virker uten innlogging for den som har den, så den skal bare brukes til å vise
+    fila, og aldri lagres eller skrives noe sted. */
+export function fileUrl(path: string): Promise<string> {
+  return insist(async () => {
+    const { sdk, storage } = await loadStorage();
+    return sdk.getDownloadURL(sdk.ref(storage, path));
+  });
+}
+
+/** Sletter filene et forsøk rakk å laste opp. Går det ikke, blir de liggende: ingen andre
+    kan lese dem, og de er ikke med i noe bevis. Sier aldri fra. */
+function tidy(paths: readonly string[]): void {
+  if (paths.length === 0) return;
+  loadStorage().then(
+    (kit) => {
+      for (const path of paths) remove(kit, path, TIDY_AGAIN_MS);
+    },
+    () => {},
+  );
+}
+
+/** Sletter én fil. Svarer serveren at den ikke finnes, kan den være på vei, så det prøves
+    igjen etter hver av ventetidene. Alle andre feil får være. */
+function remove(kit: StorageKit, path: string, waits: readonly number[]): void {
+  kit.sdk.deleteObject(kit.sdk.ref(kit.storage, path)).catch((error: unknown) => {
+    if (codeOf(error) !== "storage/object-not-found" || waits.length === 0) return;
+    setTimeout(() => remove(kit, path, waits.slice(1)), waits[0]);
+  });
+}
+
+/** Laster opp filene og skriver beviset. onProgress kalles underveis.
+    Filene lastes opp én om gangen. Til slutt skrives innholdet og selve leveringen i samme
+    omgang, så det aldri finnes det ene uten det andre. */
+export function deliver(
+  n: number,
+  input: { files: File[]; text: string; shared: boolean },
+  onProgress: (progress: DeliveryProgress) => void,
+): Delivery {
+  const month = two(n);
+  const total = input.files.reduce((sum, file) => sum + file.size, 0);
+  /* Stiene dette forsøket har begynt å laste opp til. */
+  const started: string[] = [];
+  let uploading: UploadTask | null = null;
+  /* Satt når forsøket er stoppet utenfra: DeliveryCancelled etter AVBRYT, NoContactError når
+     en fil har stått stille for lenge. Etter det teller ingenting av det opplastingen gjør. */
+  let halted: Error | null = null;
+  /* Fra beviset er sendt til databasen, kan det ikke kalles tilbake. */
+  let writing = false;
+  let sent = 0;
+  let stillTimer: ReturnType<typeof setTimeout> | undefined;
+  /* Siden. Under Node finnes den ikke. */
+  const page = typeof document === "undefined" ? null : document;
+
+  /* Avvises idet forsøket stoppes. Hver opplasting kappløper med denne, for en opplasting som
+     henger, gir seg ikke selv om den blir bedt om det. */
+  let stop!: (why: Error) => void;
+  const stopped = new Promise<never>((_, reject) => {
+    stop = reject;
+  });
+  stopped.catch(() => {});
+
+  function halt(why: Error): void {
+    halted = why;
+    stop(why);
+    uploading?.cancel();
+  }
+
+  /* Tallet går aldri bakover, selv om Storage teller om igjen etter et brudd. */
+  function report(bytes: number): void {
+    if (halted) return;
+    sent = Math.max(sent, Math.min(bytes, total));
+    onProgress({ sent, total });
+  }
+
+  /** Stiller klokka som stopper forsøket når fila har stått stille i STILL_MS. */
+  function watch(): void {
+    clearTimeout(stillTimer);
+    stillTimer = setTimeout(() => {
+      /* Bak en låst skjerm står opplastingen også stille, og når skjermen åpnes, kan klokka
+         rekke å slå før opplastingen har fått røre seg. Den tiden teller ikke: klokka stilles
+         på nytt når siden er framme igjen (onVisible). */
+      if (page?.visibilityState === "hidden") return;
+      halt(new NoContactError("stalled"));
+    }, STILL_MS);
+  }
+
+  function onVisible(): void {
+    if (page?.visibilityState === "visible") watch();
+  }
+
+  async function run(): Promise<void> {
+    if (input.files.length < 1 || input.files.length > MOST_FILES || input.text.length > LONGEST_TEXT) {
+      throw new DeliveryRefused();
+    }
+    report(0);
+    const { sdk, storage } = await insist(loadStorage);
+    storage.maxUploadRetryTime = STALL_MS;
+
+    const files: ProofFile[] = [];
+    let before = 0;
+    page?.addEventListener("visibilitychange", onVisible);
+    try {
+      for (const file of input.files) {
+        if (halted) throw halted;
+        const path = `proof/${month}/${crypto.randomUUID()}`;
+        const base = before;
+        started.push(path);
+        const task = sdk.uploadBytesResumable(sdk.ref(storage, path), file, { contentType: file.type });
+        uploading = task;
+        watch();
+        const unsubscribe = task.on("state_changed", (snapshot) => {
+          /* Storage kan melde fra etter at vi har sluttet å lytte. Det teller ikke. */
+          if (uploading !== task) return;
+          watch();
+          report(base + snapshot.bytesTransferred);
+        });
+        try {
+          await Promise.race([task, stopped]);
+        } finally {
+          uploading = null;
+          unsubscribe();
+        }
+        before += file.size;
+        report(before);
+        files.push({ path, type: file.type, size: file.size });
+      }
+    } finally {
+      clearTimeout(stillTimer);
+      page?.removeEventListener("visibilitychange", onVisible);
+    }
+    if (halted) throw halted;
+
+    writing = true;
+    const batch = writeBatch(db);
+    batch.set(doc(db, "proofContents", month), { text: input.text, files });
+    batch.set(doc(db, "proofs", month), { deliveredAt: serverTimestamp(), shared: input.shared });
+    if ((await ask(() => batch.commit())) === REFUSED) throw new DeliveryRefused();
+  }
+
+  /** Hva som gikk galt, sagt med de tre feilene den som leverer kjenner. */
+  function failure(error: unknown): Error {
+    if (error instanceof DeliveryCancelled || error instanceof DeliveryRefused) return error;
+    if (halted) return halted;
+    if (codeOf(error) === "storage/unauthorized") return new DeliveryRefused();
+    return noContact(error);
+  }
+
+  const done = run().catch((error: unknown) => {
+    const why = failure(error);
+    /* Svikter nettet mens beviset skrives, vet vi ikke om det kom fram. Da får filene ligge:
+       de kan høre til et bevis som finnes. Ellers ryddes de bort. */
+    if (!(writing && why instanceof NoContactError)) tidy(started);
+    throw why;
+  });
+
+  return {
+    done,
+    cancel() {
+      /* Etter at beviset er sendt, er det for sent: da er det levert eller på vei til å bli det.
+         Er forsøket alt stoppet, er det ingenting å avbryte. */
+      if (halted || writing) return;
+      halt(new DeliveryCancelled());
+    },
+  };
+}
+
+/** Gjør et bevis som var «bare jeg» synlig for de andre. Kaster NoContactError når serveren ikke kan nås. */
+export async function shareProof(n: number): Promise<void> {
+  const proof = doc(db, "proofs", two(n));
+  if ((await ask(() => updateDoc(proof, { shared: true }))) !== REFUSED) return;
+  /* Nektet. Er det delt allerede, for eksempel fra en annen telefon, er det som det skal. */
+  const now = await insist(() => getDoc(proof));
+  if (proofFrom(now.data())?.shared) return;
+  console.error("firestore/permission-denied");
+  throw new NoContactError("permission-denied");
+}
+
+/** Hermans stempel og kommentar. Erstatter det som sto der. Kaster NoContactError når serveren ikke kan nås. */
+export async function stampProof(n: number, input: { stamp: Stamp; comment: string }): Promise<void> {
+  const reaction = { stamp: input.stamp, comment: input.comment, stampedAt: serverTimestamp() };
+  await insist(() => setDoc(doc(db, "reactions", two(n)), reaction));
+}

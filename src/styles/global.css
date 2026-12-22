@@ -1,6 +1,4 @@
-/* PAPASAN på turné – felles utseende.
-   Alle mål er i px slik de står i tegningene (390 px bred skjerm). Telefonen skalerer hele siden
-   til sin egen bredde, se viewport-linjen i index.html. */
+/* PAPASAN på turné – felles farger og skrift. */
 :root{
   /* svart er natta, hvitt er papir og det du trykker på, rødt er båndet, skyggen, tallene og stemplene */
   --black:#0D0C0B;
@@ -23,7 +21,7 @@
 *{box-sizing:border-box}
 html{
   background:var(--black);
-  /* telefonen skal ikke blåse opp teksten på egen hånd når siden er skalert */
+  /* telefonen skal ikke blåse opp teksten på egen hånd */
   -webkit-text-size-adjust:100%;text-size-adjust:100%;
   /* ingen ventetid på dobbelttrykk */
   touch-action:manipulation;

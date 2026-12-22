@@ -1,24 +1,33 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
-import Filters from "./components/Filters";
-import Intro from "./pages/Intro";
-import Login from "./pages/Login";
-import Month from "./pages/Month";
-import Poster from "./pages/Poster";
+import Backstage from "./screens/Backstage";
+import Poster from "./screens/Poster";
+import ProofDesk from "./screens/ProofDesk";
+import TicketSheet from "./screens/TicketSheet";
+import Gate from "./session/Gate";
+import { SessionProvider } from "./session/SessionProvider";
 
 /* Sidene. HashRouter gir adresser som /#/..., som virker på GitHub Pages uten ekstra oppsett.
-   En ny side er en ny fil i src/pages og en ny <Route> her.
-   Plakaten ligger på /plakaten til innloggingen er på plass. Da blir den forsiden. */
+   Døra (Gate) står foran alt: ingen av sidene under vises før gjesten står på lista.
+   Plakaten er forsiden. Billetten for en måned legger seg over plakaten på /m/3.
+   Skranken (ProofDesk) står over sidene: der ligger bevisskjemaene og leveringen, så de ikke
+   blir borte når en billett lukkes eller han går tilbake midt i en opplasting.
+   De gamle skjermene i src/pages og src/components er ikke i bruk, men ligger der ennå. */
 export default function App() {
   return (
-    <HashRouter>
-      <Filters />
-      <Routes>
-        <Route path="/" element={<Login />} />
-        <Route path="/plakaten" element={<Poster />} />
-        <Route path="/hva-er-dette" element={<Intro />} />
-        <Route path="/m/:n" element={<Month />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </HashRouter>
+    <SessionProvider>
+      <HashRouter>
+        <Gate>
+          <ProofDesk>
+            <Routes>
+              <Route path="/" element={<Poster />}>
+                <Route path="m/:n" element={<TicketSheet />} />
+              </Route>
+              <Route path="/backstage" element={<Backstage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </ProofDesk>
+        </Gate>
+      </HashRouter>
+    </SessionProvider>
   );
 }

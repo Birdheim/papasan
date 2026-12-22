@@ -3,8 +3,17 @@ export function parseMonth(text: string | null | undefined): number | null {
   return text != null && /^(0?[1-9]|1[0-2])$/.test(text) ? Number(text) : null;
 }
 
-/** Leser måneden fra QR-koden på en papirbillett: ?m=1 til ?m=12.
+/** Leser måneden fra en månedslenke: ?m=1 til ?m=12.
     ?m= står foran #-tegnet som HashRouter bruker, så gi inn window.location.search. */
 export function monthFromSearch(search: string): number | null {
   return parseMonth(new URLSearchParams(search).get("m"));
+}
+
+/** Adressen uten ?m=, til når månedslenken er brukt. Resten av adressen står som den var.
+    Svaret er hele adressen, klar til history.replaceState. Bare stien holder ikke: en sti som
+    begynner med to skråstreker, ville blitt lest som en annen vert. */
+export function withoutMonth(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("m");
+  return url.href;
 }

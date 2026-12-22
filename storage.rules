@@ -1,0 +1,57 @@
+rules_version = '2';
+
+// Bildene og videoene i bevisene: proof/{måned}/{tilfeldig navn}.
+// Hvem som får lese, står i Firestore: rollen i guests, og om beviset er delt i proofs.
+// En regel her får slå opp høyst to forskjellige dokumenter i Firestore. Slår den opp et
+// tredje, blir svaret nei. Derfor hentes rollen én gang (let), og derfor sjekkes det ikke
+// her at måneden har åpnet: det gjør regelen for proofs i firestore.rules, og uten et
+// dokument i proofs er filene ikke en del av noe bevis.
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Logget inn med Google, med en adresse Google har bekreftet. Som i firestore.rules.
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    // Dokument én: gjestelista. Adressen i små bokstaver er navnet på dokumentet.
+    function role() {
+      return firestore.get(/databases/(default)/documents/guests/$(request.auth.token.email.lower())).data.role;
+    }
+
+    // Dokument to: beviset for måneden.
+    function proofPath(month) {
+      return /databases/(default)/documents/proofs/$(month);
+    }
+
+    // Papasan ser sine egne filer. De andre tre ser dem når beviset er delt.
+    function mayLook(month) {
+      let who = role();
+      return who == 'papasan'
+        || (who in ['herman', 'mor', 'minstemann'] && firestore.get(proofPath(month)).data.shared == true);
+    }
+
+    match /proof/{month}/{id} {
+      // Bare én fil om gangen. Ingen får liste opp hva som ligger her.
+      allow get: if signedIn() && mayLook(month);
+
+      // Papasan laster opp bilder og video til en måned han ikke har levert ennå.
+      // Etter levering kommer det ikke flere filer, og en fil kan ikke skrives over.
+      allow create: if signedIn()
+        && role() == 'papasan'
+        && month.matches('0[1-9]|1[0-2]')
+        && resource == null
+        && request.resource.size < 300 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|video/.*')
+        && !firestore.exists(proofPath(month));
+
+      // Opprydding etter en levering som ble avbrutt. Etter levering slettes ingenting.
+      allow delete: if signedIn()
+        && role() == 'papasan'
+        && !firestore.exists(proofPath(month));
+    }
+
+    // Alt annet er stengt.
+  }
+}
