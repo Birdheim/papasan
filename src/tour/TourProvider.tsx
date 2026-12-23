@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { loadProofContent } from "../data/proof";
 import { loadTour } from "../data/tour";
-import { preloadStorage } from "../firebase";
+import { preloadStorage, proofsOn } from "../firebase";
 import { now } from "../lib/clock";
 import { keptMonths } from "../lib/poster";
 import { createProofCache } from "../lib/proof-cache";
@@ -113,7 +113,9 @@ export function TourProvider({ me, children }: Props) {
   }, []);
 
   return (
-    <TourContext.Provider value={{ tour, months: shown, role, me, trial, setTrial, reload, contents: shelf.contents }}>
+    <TourContext.Provider
+      value={{ tour, months: shown, role, me, trial, proofs: proofsOn || trial, setTrial, reload, contents: shelf.contents }}
+    >
       {children}
     </TourContext.Provider>
   );

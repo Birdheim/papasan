@@ -3,14 +3,12 @@ import Steps from "./Steps";
 import { useSlip } from "./useSlip";
 
 type Props = {
-  /** Lappen ligger over plakaten. */
-  onLaid: () => void;
   onContinue: () => void;
 };
 
 /** Første gang Papasan er inne: slik virker det, én gang, før noe annet. */
-export default function FirstVisit({ onLaid, onContinue }: Props) {
-  const { sheet, leave } = useSlip(onLaid);
+export default function FirstVisit({ onContinue }: Props) {
+  const { sheet, leave } = useSlip();
   const slip = useRef<HTMLDivElement>(null);
   /* Lappen kommer av seg selv. Fokus på den gjør at en skjermleser leser stegene. */
   useEffect(() => slip.current?.focus({ preventScroll: true }), []);

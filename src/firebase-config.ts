@@ -11,8 +11,9 @@ export const firebaseConfig = {
 };
 
 /* Bevis med bilder og video trenger Storage, og det har prosjektet ikke ennå. Fram til
-   bryteren står på, viser siden ikke noe skjema for bevis, og leser ikke noe som har med
-   bevisenes innhold å gjøre. Rekkefølgen når den skal på:
+   bryteren står på, viser siden skjemaet for bevis til Papasan, men han kan ikke levere det, og det
+   leses ikke noe som har med bevisenes innhold å gjøre. Herman kan prøve alt likevel: prøvene
+   hans blir på telefonen (src/data/rehearsal.ts). Rekkefølgen når den skal på:
    1. Slå på Storage i konsollen, i «production mode». «Test mode» står åpent for alle.
    2. npm run deploy:storage-rules, og svar ja når den spør om Storage får lese Firestore.
       Uten det ja-et nekter reglene alt.

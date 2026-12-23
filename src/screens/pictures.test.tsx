@@ -16,17 +16,13 @@ import Row from "./Row";
    som bildet, så raden ikke flytter på seg når bildet kommer. Hvordan det ser ut på skjermen,
    må ses i en nettleser. */
 
-const world = vi.hoisted(() => ({ proofsOn: true }));
+/** proofs: kan bevis leveres og vises for den som ser på? */
+const world = { proofs: true };
 
-vi.mock("../firebase", () => ({
-  get proofsOn() {
-    return world.proofsOn;
-  },
-}));
 vi.mock("../lib/clock", () => ({ now: () => new Date("2027-03-25T12:00:00Z") }));
 
 beforeEach(() => {
-  world.proofsOn = true;
+  world.proofs = true;
 });
 
 const THUMB = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
@@ -66,6 +62,7 @@ function drawn(screen: "poster" | "backstage", role: Role, contents: ProofCache,
     role,
     me: role,
     trial: false,
+    proofs: world.proofs,
     setTrial: () => {},
     reload: () => {},
     contents,
@@ -173,7 +170,7 @@ describe("plakaten", () => {
   });
 
   it("med bryteren av er det verken plass eller bilde på noen rad, hva lageret enn har", async () => {
-    world.proofsOn = false;
+    world.proofs = false;
     for (const role of ["papasan", "herman", "mor", "minstemann"] as const) {
       expect(drawn("poster", role, await cacheWith([1, 2])), role).not.toContain("row-picture");
     }
@@ -195,7 +192,7 @@ describe("arkivet bak passet", () => {
   });
 
   it("med bryteren av er det ikke noe arkiv, og ingen plass til noe bilde", async () => {
-    world.proofsOn = false;
+    world.proofs = false;
     const html = drawn("backstage", "papasan", await cacheWith([1, 2]));
     expect(html).not.toContain("row-picture");
     expect(html).not.toContain("arkiv-");

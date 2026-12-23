@@ -22,6 +22,9 @@ export type TourValue = {
   role: Role | null;
   me: Role | null;
   trial: boolean;
+  /** Kan bevis leveres og vises for den som ser på? Når opplastingen er av, gjelder det bare
+      Hermans prøver. */
+  proofs: boolean;
   /** Bytter mellom Hermans egen side og Papasans. Gjør ingenting for de andre. */
   setTrial: (on: boolean) => void;
   reload: () => void;

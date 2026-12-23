@@ -1,19 +1,22 @@
 /* PAPASAN på turné – talongen: skjemaet der beviset leveres, beviset selv, delingen og stempelet.
-   Enkel ennå. Den vises ikke før bevis kan lastes opp (uploadsLive), og tegnes ferdig da.
-   Den ligger på billetten, så fargene er papirets: --ink, --quiet og --rule står i slips.css. */
+   Talongen er papir som resten av billetten. Overskriftene er trykk, bildene er kopier teipet på med
+   teipen fra plakaten, og det han skriver, står på linjer. Mellom delene er det luft, ikke streker. */
 
-/* Talongen under utfordringen: beviset, delingen og stempelet.
-   Like enkelt som resten. Ingenting her er rødt: det røde er den ene raden på plakaten. */
 .stub{
   font-family:var(--font-body);font-weight:500;font-size:17px;line-height:1.4;
-  display:flex;flex-direction:column;gap:16px;min-width:0;
-  margin:0 20px 24px;
+  display:flex;flex-direction:column;gap:34px;min-width:0;
+  margin:6px 20px 24px;
 }
-.proof-form,.upload,.sharing,.proof,.reaction,.stamp-form{display:flex;flex-direction:column;gap:16px;min-width:0}
-.reaction,.stamp-form{padding-top:16px;border-top:1px solid var(--rule)}
-.stub-heading,.stub-status{margin:0;font-size:1rem;font-weight:700;letter-spacing:0.06em;line-height:1.3}
+.proof-form,.sharing,.proof,.reaction,.stamp-form{display:flex;flex-direction:column;gap:34px;min-width:0}
+.sharing,.reaction{gap:16px}
+.stub-heading,.stub-status,.field label,.choice legend{
+  margin:0;padding:0;
+  font-family:var(--font-display);font-weight:400;font-size:26px;line-height:1.1;letter-spacing:.02em;
+}
 /* Hit flyttes fokus av siden selv, for at en skjermleser skal være på rett sted. */
 .proof:focus,.stub-heading:focus,.stub-status:focus{outline:none}
+.stub .ticket-text,.stub .ticket-done{padding:0}
+.stub .button{min-height:64px;font-size:26px}
 
 /* Knappen som ikke er hovedvalget, og knapper som ikke kan brukes akkurat nå */
 .slip .button--line{border:2px solid var(--ink);background:none;color:var(--ink)}
@@ -26,54 +29,109 @@
 .alert p{margin:0}
 .alert:empty{position:absolute}
 .act{display:flex;flex-direction:column;gap:12px;min-width:0}
-.trial-note{margin:0;font-weight:700}
+.trial-note,.later{margin:0;font-weight:700}
+.later{font-size:19px}
 
-/* Feltene: en overskrift eller ledetekst, og det som hører til */
-.field{display:flex;flex-direction:column;gap:10px;min-width:0}
-.field label,.choice legend{font-weight:700;letter-spacing:0.06em;line-height:1.3}
+/* Feltene: en overskrift, og det som hører til */
+.field{display:flex;flex-direction:column;gap:14px;min-width:0}
+/* Han skriver på linjer, som på et kort. Linjene blir svarte når han skriver. */
 .field textarea{
-  display:block;width:100%;min-height:7rem;padding:12px;
-  border:1px solid var(--quiet);border-radius:0;
-  background:none;color:var(--ink);
-  /* 16 px eller mer, ellers zoomer iPhone inn når feltet får fokus */
-  font:inherit;font-size:1rem;line-height:1.45;
-  resize:vertical;
+  --step:40px;--mark:var(--rule);
+  display:block;width:100%;min-height:calc(3 * var(--step));margin-top:-8px;padding:0;
+  border:0;border-radius:0;outline:none;
+  background:linear-gradient(to bottom,#0000 calc(100% - 2px),var(--mark) 0) 0 0 / 100% var(--step) local;
+  color:var(--ink);
+  font:inherit;font-size:20px;line-height:var(--step);
+  resize:none;field-sizing:content;
 }
+.field textarea:focus{--mark:var(--ink)}
 
-/* Filene han har valgt: små ruter, med krysset under */
+/* ---------- Bildene ---------- */
+
 .picker{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);pointer-events:none}
-.chosen{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.chosen li{display:flex;flex-direction:column;width:88px}
-.chosen img,.chosen video{display:block;width:88px;height:88px;object-fit:cover;background:var(--rule)}
-.remove{
+.prints,.proof-files{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:26px 18px}
+.prints{grid-template-columns:1fr 1fr}
+/* Et bilde: hvit kant, og en bit teip som holder det. */
+.print{
+  position:relative;min-width:0;padding:7px;
+  background:#FCFAF4;box-shadow:0 1px 2px rgba(13,12,11,.4),0 5px 9px -4px rgba(13,12,11,.45);
+  transform:rotate(-1.2deg);
+}
+.print:nth-child(even){transform:rotate(.9deg)}
+.print::before{
+  content:"";position:absolute;z-index:1;left:50%;top:-9px;width:72px;height:18px;margin-left:-36px;
+  background:url(../assets/print/tape.png) -311px 0 / auto 100% repeat-x;
+  transform:rotate(-2deg);
+  clip-path:polygon(2px 0,100% 0,calc(100% - 3px) 60%,calc(100% - 1px) 100%,0 100%,1px 50%);
+}
+.print:nth-child(even)::before{background-position-x:-97px;margin-left:-28px;transform:rotate(2.5deg)}
+.prints img,.prints video{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:var(--rule)}
+/* Det tomme bildet sist i rekka er knappen. Er det alene, er det så bredt som talongen. */
+.add{
   display:flex;align-items:center;justify-content:center;
-  width:88px;height:44px;padding:0;
-  border:1px solid var(--rule);border-top:0;border-radius:0;
-  background:none;color:var(--ink);
-  font-size:1.5rem;line-height:1;cursor:pointer;
+  width:100%;aspect-ratio:1;padding:0;border:0;border-radius:0;
+  background:var(--black);color:var(--paper);
+  font-family:var(--font-display);font-weight:400;font-size:26px;line-height:1;letter-spacing:.05em;cursor:pointer;
+}
+.add:active{opacity:.75}
+.print--add:only-child{grid-column:1 / -1;transform:rotate(-.7deg)}
+.print--add:only-child .add{aspect-ratio:16 / 9}
+/* Krysset: 44 px å treffe, og en mindre svart runding å se på. */
+.remove{
+  position:absolute;z-index:2;right:-12px;top:-14px;
+  display:flex;align-items:center;justify-content:center;
+  width:44px;height:44px;padding:0 0 2px;border:0;border-radius:50%;
+  background:radial-gradient(circle 15px at 50% 50%,var(--black) 96%,#0000);color:var(--paper);
+  font-family:var(--font-body);font-size:22px;line-height:1;font-weight:500;cursor:pointer;
 }
 
-/* Valgene: ekte radioknapper, med hele linja som treffflate */
+/* ---------- Valgene ---------- */
+/* Ekte radioknapper, med hele linja som treffflate */
 .choice{min-width:0;margin:0;padding:0;border:0}
-.choice legend{padding:0;margin-bottom:4px}
-.options{display:flex;flex-wrap:wrap;gap:0 28px}
-.option{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}
-.option input{flex:none;width:24px;height:24px;margin:0;accent-color:var(--ink);cursor:pointer}
-.choice-line{margin:4px 0 0;color:var(--quiet);line-height:1.4}
+.choice legend{margin-bottom:8px}
+.option{
+  display:flex;align-items:center;gap:14px;min-height:48px;cursor:pointer;
+  font-family:var(--font-display);font-size:22px;line-height:1;letter-spacing:.03em;
+}
+.option input{
+  -webkit-appearance:none;appearance:none;
+  flex:none;width:30px;height:30px;margin:0;border:2px solid var(--ink);border-radius:50%;background:none;cursor:pointer;
+}
+.option input:checked{background:radial-gradient(circle,var(--ink) 8.5px,#0000 9.5px)}
+.choice-line{margin:6px 0 0;line-height:1.4}
 
-/* Mens beviset lastes opp */
-.upload-percent{margin:0;font-size:2rem;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
-.upload-line{margin:0;line-height:1.4}
+/* ---------- Mens beviset lastes opp ---------- */
+.upload{display:flex;flex-direction:column;gap:14px;min-width:0}
+.upload-percent{
+  margin:0;font-family:var(--font-display);font-weight:400;font-size:112px;line-height:.95;letter-spacing:0;
+  font-variant-numeric:tabular-nums;
+}
+.upload-line{margin:0 0 10px;line-height:1.4}
 .upload progress{
-  display:block;width:100%;height:8px;border:0;border-radius:0;
+  display:block;width:100%;height:16px;border:0;border-radius:0;
   -webkit-appearance:none;appearance:none;
   background:var(--rule);color:var(--ink);
 }
 .upload progress::-webkit-progress-bar{background:var(--rule)}
-.upload progress::-webkit-progress-value{background:var(--ink)}
+.upload progress::-webkit-progress-value{background:var(--ink);transition:width .12s linear}
 .upload progress::-moz-progress-bar{background:var(--ink)}
 
-/* Beviset: bilder og video i full bredde, aldri bredere enn spalten */
-.proof-files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
-.proof-files li{min-width:0}
-.proof-files img,.proof-files video{display:block;width:100%;max-width:100%;height:auto}
+/* ---------- Beviset ---------- */
+/* Bildene og videoene i full bredde, uten å beskjæres */
+.proof-files img,.proof-files video{display:block;width:100%;max-width:100%;height:auto;background:var(--rule)}
+.proof-files .print{transform:rotate(-.6deg)}
+.proof-files .print:nth-child(even){transform:rotate(.5deg)}
+.stub .ticket-text{font-size:21px}
+
+/* ---------- Stempelet ---------- */
+/* Herman velger et av de tre stemplene. Det valgte er rødt, som når det er slått ned. */
+.stamps{display:flex;flex-wrap:wrap;gap:16px 14px;padding-top:6px}
+.stamp-choice{position:relative;display:flex;align-items:center;min-height:52px;cursor:pointer}
+.stamp-choice input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.stamp-choice .stamp{--lean:0deg;font-size:32px;border-width:3px;color:var(--quiet)}
+.stamp-choice input:checked + .stamp{--lean:-4deg;color:var(--stamp-red)}
+/* Stempelet er skåret ut med mask, så ringen må stå på hele valget. */
+.stamp-choice:has(input:focus-visible){outline:3px solid var(--ink);outline-offset:4px}
+.stub .reaction .ticket-done{padding:8px 0 4px;flex-wrap:wrap}
+/* Plass til ringen over Å i RÅTT */
+.reaction .stamp,.stamp-choice .stamp{padding-top:.3em;padding-bottom:.18em}

@@ -1,7 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMatch, useNavigate } from "react-router-dom";
 import { DeliveryCancelled, DeliveryRefused, deliver } from "../data/proof";
-import { proofsOn } from "../firebase";
 import { createCourier, type Courier, type Failure } from "../lib/courier";
 import {
   deliveredIn,
@@ -34,14 +33,9 @@ function failureOf(error: unknown): Failure {
 }
 
 /** Skranken: holder bevisskjemaene og leveringen over sidene, så ingenting blir borte når en
-    billett lukkes. Er bryteren av (proofsOn er false), finnes den ikke: ingenting lyttes på,
-    ingen føres noe sted, og siden er som i første utgave. */
+    billett lukkes. Er opplastingen av, kan Papasan fylle ut skjemaet, men ingenting leveres. */
 export default function ProofDesk({ children }: { children: ReactNode }) {
-  return proofsOn ? <OpenDesk>{children}</OpenDesk> : children;
-}
-
-function OpenDesk({ children }: { children: ReactNode }) {
-  const { tour, trial, reload } = useTour();
+  const { tour, trial, proofs, reload } = useTour();
   const navigate = useNavigate();
   /* Samme adresse og samme lesing av måneden som billetten selv bruker (TicketSheet). */
   const open = parseMonth(useMatch("/m/:n")?.params.n);
@@ -63,7 +57,7 @@ function OpenDesk({ children }: { children: ReactNode }) {
 
   const send = (n: number) => {
     const form = formAt(desk, n);
-    if (!canDeliver(form)) return;
+    if (!proofs || !canDeliver(form)) return;
     const input = { files: form.files.map((chosen) => chosen.file), text: form.text, shared: form.shared };
     courier.current ??= createCourier();
     courier.current.send((onProgress) => deliver(n, input, onProgress, undefined, trial), deliveryEvents(n, tell, reload), failureOf);

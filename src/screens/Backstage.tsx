@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { proofsOn } from "../firebase";
 import { archiveView } from "../lib/archive";
 import { now } from "../lib/clock";
 import { faceOf } from "../lib/faces";
@@ -20,7 +19,7 @@ const HOLDER: Record<Role, string> = { papasan: "PAPASAN", herman: "HERMAN", mor
     Arkivet er de spilte månedene, og hver rad åpner billetten sin, som på plakaten. */
 export default function Backstage() {
   const { sheet, onClick, close, outside } = useClose();
-  const { tour, months, role, me, trial, setTrial } = useTour();
+  const { tour, months, role, me, trial, proofs, setTrial } = useTour();
   const { session, signOut } = useSession();
   const heading = useRef<HTMLHeadingElement>(null);
   /* De små bildene, de samme som på plakaten. Er bryteren av, spørres det ikke om noen. */
@@ -33,8 +32,8 @@ export default function Backstage() {
     return () => document.querySelector<HTMLElement>(".pass")?.focus({ preventScroll: true });
   }, [sheet]);
 
-  /* Er bryteren av (proofsOn er false), finnes det ikke noe arkiv. */
-  const archive = role == null ? null : archiveView(tour.status, months, role, now(), proofsOn);
+  /* Er opplastingen av, finnes det ikke noe arkiv. */
+  const archive = role == null ? null : archiveView(tour.status, months, role, now(), proofs);
   const rows = archive?.status === "ready" ? archive.rows : [];
 
   return (

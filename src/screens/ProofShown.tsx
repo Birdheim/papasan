@@ -17,7 +17,7 @@ export default function ProofShown({ shown, box }: Props) {
       {shown.media.length > 0 && (
         <ul className="proof-files" role="list">
           {shown.media.map(({ kind, number, url }) => (
-            <li key={url}>
+            <li className="print" key={url}>
               {/* Bilde og Video er foreløpige ord. Herman har ikke sagt ja til dem ennå. */}
               {kind === "image" ? (
                 <img src={url} alt={`Bilde ${number}`} loading="lazy" />

@@ -36,16 +36,16 @@ export default function StampForm({ n, reaction }: Props) {
     <div className="stamp-form">
       <fieldset className="choice">
         <legend>DITT STEMPEL</legend>
-        <div className="options">
+        <div className="stamps">
           {STAMPS.map((stamp) => (
-            <label key={stamp} className="option">
+            <label key={stamp} className="stamp-choice">
               <input
                 type="radio"
                 name={`${id}-stempel`}
                 checked={state.stamp === stamp}
                 onChange={() => dispatch({ type: "stamp", stamp })}
               />
-              <span>{STAMP_WORDS[stamp]}</span>
+              <span className="stamp">{STAMP_WORDS[stamp]}</span>
             </label>
           ))}
         </div>
@@ -55,7 +55,7 @@ export default function StampForm({ n, reaction }: Props) {
         <label htmlFor={commentId}>KOMMENTAR</label>
         <textarea
           id={commentId}
-          rows={3}
+          rows={2}
           maxLength={COMMENT_MAX}
           value={state.comment}
           onChange={(event) => dispatch({ type: "comment", comment: event.target.value })}

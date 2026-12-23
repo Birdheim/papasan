@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { now } from "../lib/clock";
 import { currentMonth } from "../lib/poster";
 import Poster from "../screens/Poster";
 import { useTour } from "../tour/context";
 import type { TourMonth } from "../types";
 import { LOW, pose, walkFrames, type Pose } from "./pose";
+import { loadPrinter } from "./printer";
+import { createRoll, type Roll } from "./roll";
 import { calm, markArrived, markTapeOff, tapeIsOff } from "./seen";
 import { layTape, type Slab } from "./tape";
 import { MONTH_FACES } from "../lib/faces";
@@ -17,26 +19,29 @@ export type Phase = "far" | "walking" | "near";
 type Props = {
   phase: Phase;
   onPhase: (phase: Phase) => void;
-  /** Månedene som skal stå på arket, eller null: da er alle tolv navn teipet over. */
+  /** Hvem siden vises for, eller null når ingen er sluppet inn. Når noen er det, rulles arket sammen. */
+  who: string | null;
+  /** Månedene som skal stå på arket, eller null: da er alle tolv navn teipet over. Når de er her,
+      rulles arket ut igjen, og så går han bort til det. */
   months: TourMonth[] | null;
-  /** Han kan gå bort til plakaten. */
-  go: boolean;
   /** Noe ligger over plakaten: forklaringen, en billett eller Backstage. */
   covered: boolean;
   /** Teipen tas av hver gang, også når den er tatt av før: Herman ser det Papasan ser første gang. */
   replay: boolean;
 };
 
-/* Gangen, og hvor lenge veggen står stille før den. Googles vindu bruker litt tid på å gli bort. */
+/* Gangen, og hvor lenge veggen står stille før arket rulles sammen og før han går. Googles vindu bruker
+   litt tid på å gli bort. */
 const WALK_MS = 1700;
-const BEAT_MS = 700;
+const BEFORE_ROLL_MS = 260;
+const BEAT_MS = 220;
 /* Et trykk så kort etter at gangen begynte, avslutter den ikke: det er dobbelttrykket på knappen. */
 const GUARD_MS = 400;
 /* Teipen ligger så lenge etter at han er framme. */
 const TAPE_HOLD_MS = 300;
 /* Veggen får så lang tid på seg. Kommer den ikke, står plakaten der uten gang. */
 const WALL_MS = 1500;
-/* Navnene kommer på arket: det nye arket tones inn over det gamle. */
+/* Er arket ikke i rullen når navnene kommer, tones det nye arket inn over det gamle. */
 const NAMES_MS = 320;
 /* Fra plakaten og tilbake til veggen på avstand (LOGG UT, og når Herman bytter side). */
 const CUT_MS = 420;
@@ -83,12 +88,13 @@ function swallowClick() {
 
 /** Veggen og arket på den. De står der hele tiden, fra døra til plakaten, så det er det samme
     arket han ser på avstand og går bort til. */
-export default function Stage({ phase, onPhase, months, go, covered, replay }: Props) {
+export default function Stage({ phase, onPhase, who, months: ready, covered, replay }: Props) {
   const { role } = useTour();
   const probe = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const walk = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const hang = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
 
   const wall = useRef<Wall | null>(null);
@@ -101,6 +107,15 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
   const slab = useRef<Slab | null>(null);
   /* Arket slik det var før navnene kom. */
   const before = useRef<HTMLElement | null>(null);
+  /* Rullen, mens arket er på vei opp i den, henger i den eller er på vei ut. */
+  const roll = useRef<Roll | null>(null);
+  /* Ferdig når arket er rullet ut. */
+  const rolled = useRef<Promise<void>>(Promise.resolve());
+  /* Den arket er rullet sammen for. Navnene kommer på arket først da, så han aldri ser det skifte. */
+  const [woundFor, setWoundFor] = useState<string | null>(null);
+  if (woundFor != null && (woundFor !== who || phase === "near")) setWoundFor(null);
+  const wound = who != null && woundFor === who;
+  const months = phase !== "far" || wound ? ready : null;
   /* Han avsluttet gangen selv. Da venter ikke teipen. */
   const hurried = useRef(false);
   /* Hvor han sto sist. */
@@ -173,12 +188,49 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, setPose, fit, loadWall]);
 
-  /* Navnene kommer på arket. Det gamle arket blir liggende under mens det nye tones inn, så verken
-     navnene eller kanten av arket hopper, selv om det nye er lengre eller kortere. */
+  /* Noen er sluppet inn: arket rulles sammen, og henger som en rull til navnene er her. Uten rull ved
+     lite bevegelse og i et lavt vindu. */
+  useLayoutEffect(() => {
+    if (phase !== "far" || who == null || wound) return;
+    if (calm() || window.innerHeight < LOW) {
+      // oxlint-disable-next-line react-hooks/set-state-in-effect
+      setWoundFor(who);
+      return;
+    }
+    let dropped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const mine = createRoll(hang.current!, sheet.current!);
+    roll.current = mine;
+    const off = whenVisible(() => {
+      timer = setTimeout(() => void mine.wind().then(() => !dropped && setWoundFor(who)), BEFORE_ROLL_MS);
+    });
+    return () => {
+      dropped = true;
+      off();
+      clearTimeout(timer);
+    };
+  }, [phase, who, wound]);
+
+  /* Går han ut, eller kommer det ikke noe svar, rulles arket ut igjen slik det var. */
+  useLayoutEffect(
+    () => () => {
+      void roll.current?.unwind();
+      roll.current = null;
+    },
+    [who],
+  );
+
+  /* Navnene kommer på arket. Henger det i rullen, rulles det ut. Ellers blir det gamle arket liggende
+     under mens det nye tones inn, så verken navnene eller kanten av arket hopper. */
   useLayoutEffect(() => {
     const now = sheet.current!;
     if (!rowsIn) {
       before.current = now.cloneNode(true) as HTMLElement;
+      return;
+    }
+    if (roll.current) {
+      rolled.current = roll.current.unwind();
+      roll.current = null;
       return;
     }
     const old = before.current;
@@ -186,7 +238,7 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
     old.removeAttribute("tabindex");
     old.setAttribute("aria-hidden", "true");
     old.classList.add("poster--before");
-    now.before(old);
+    hang.current!.before(old);
     const motions = [
       now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NAMES_MS, easing: "ease-out" }),
       old.animate([{ opacity: 1 }, { opacity: 0 }], { delay: NAMES_MS, duration: 140, fill: "both" }),
@@ -210,6 +262,11 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
       mine.clear();
     };
   }, [loadWall]);
+
+  /* Billettskriveren hentes når det er noe å trykke på. */
+  useEffect(() => {
+    if (rowsIn && !calm()) later(loadPrinter);
+  }, [rowsIn]);
 
   /* Navnene er på arket. Er det en ny måned, får den røde teipen sin i det samme bildet, så
      navnet aldri står bart før teipen tas av. */
@@ -244,25 +301,23 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
   /* Alt er klart: veggen står stille et øyeblikk, og så går han bort til plakaten. Uten gang ved
      lite bevegelse, i et lavt vindu og når veggen ikke er der. */
   useEffect(() => {
-    if (phase !== "far" || !go) return;
+    if (phase !== "far" || !rowsIn) return;
     let dropped = false;
     const start = async () => {
       const patience = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), WALL_MS));
       const there = await Promise.race([wallReady.current, patience]);
+      await rolled.current;
+      if (!calm()) await new Promise((resolve) => setTimeout(resolve, BEAT_MS));
       if (dropped) return;
       hurried.current = false;
       onPhase(calm() || !there || window.innerHeight < LOW ? "near" : "walking");
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = whenVisible(() => {
-      timer = setTimeout(() => void start(), calm() ? 0 : BEAT_MS);
-    });
+    const off = whenVisible(() => void start());
     return () => {
       dropped = true;
       off();
-      clearTimeout(timer);
     };
-  }, [phase, go, onPhase]);
+  }, [phase, rowsIn, onPhase]);
 
   useLayoutEffect(() => {
     if (phase !== "walking") return;
@@ -348,7 +403,11 @@ export default function Stage({ phase, onPhase, months, go, covered, replay }: P
       <div className="stage" ref={stage} inert={covered || (rowsIn && phase !== "near")}>
         <div className="walk" ref={walk}>
           <div className="wall" ref={box} aria-hidden="true" />
-          <Poster ref={sheet} months={months} />
+          <div className="hang" ref={hang}>
+            <div>
+              <Poster ref={sheet} months={months} />
+            </div>
+          </div>
         </div>
       </div>
     </>

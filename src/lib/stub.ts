@@ -4,8 +4,8 @@
    - Herman stempler et delt bevis.
    - Ser Herman siden slik Papasan ser den, er prøvebeviset hans som Papasans eget, og Papasans
      bevis er skjult til det er delt (hidden). Da står det bare GJORT, også der.
-   Er bryteren av (proofsOn er false), finnes det ingen talong, og billetten er som i første
-   utgave. Serveren har siste ord uansett: dette bestemmer bare hva siden prøver å vise. */
+   Er opplastingen av (proofs er false), har bare Papasan en talong: skjemaet, som han ikke kan levere
+   ennå. Serveren har siste ord uansett: dette bestemmer bare hva siden prøver å vise. */
 
 import type { Role, TourMonth } from "../types";
 
@@ -23,9 +23,9 @@ export type StubParts = {
 };
 
 /** Delene talongen har for denne måneden og denne gjesten, eller null når den ikke har noen. */
-export function stubParts(month: TourMonth, role: Role, proofsOn: boolean): StubParts | null {
+export function stubParts(month: TourMonth, role: Role, proofs: boolean): StubParts | null {
   /* Uten utfordringen er billetten låst, og da er det ingenting under den. */
-  if (!proofsOn || month.challenge == null) return null;
+  if (month.challenge == null) return null;
 
   const { proof } = month;
   const stamped = month.reaction != null;
@@ -34,7 +34,7 @@ export function stubParts(month: TourMonth, role: Role, proofsOn: boolean): Stub
     if (role !== "papasan") return null;
     return { form: true, sharing: null, content: false, reaction: false, stampForm: false };
   }
-  if (proof.hidden) return null;
+  if (!proofs || proof.hidden) return null;
   if (role === "papasan") {
     return {
       form: false,

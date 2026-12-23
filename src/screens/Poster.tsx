@@ -1,6 +1,5 @@
 import { useEffect, useMemo, type Ref } from "react";
 import { Link } from "react-router-dom";
-import { proofsOn } from "../firebase";
 import { now } from "../lib/clock";
 import { faceOf } from "../lib/faces";
 import { lineup } from "../lib/lineup";
@@ -59,6 +58,7 @@ export default function Poster({ months, ref }: Props) {
 }
 
 function Months({ months, role }: { months: TourMonth[]; role: Role }) {
+  const { proofs } = useTour();
   /* De små bildene til de spilte radene. De kommer etter at plakaten står der. */
   const pictures = usePictures(months);
 
@@ -92,7 +92,7 @@ function Months({ months, role }: { months: TourMonth[]; role: Role }) {
           key={i}
           month={months[i]}
           state={states[i]}
-          mark={rowMark(states[i], months[i], role, proofsOn)}
+          mark={rowMark(states[i], months[i], role, proofs)}
           picture={pictures.get(months[i].n)}
           setting={placed[i].setting}
           tier={placed[i].tier}

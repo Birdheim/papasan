@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import { FILES_MAX, sift, type Refusal } from "../lib/proof-files";
 import { TEXT_MAX, canAdd, canDeliver, isUploading, shownPercent, shownRefusals } from "../lib/proof-form";
 import ChosenFiles from "./ChosenFiles";
+import { useTour } from "../tour/context";
 import { useProofForm, type Chosen } from "./desk-context";
 import NoContactLine from "./NoContactLine";
 import Uploading from "./Uploading";
@@ -18,6 +19,8 @@ const REFUSALS: Readonly<Record<Refusal, string>> = {
     han forlot det når den åpnes igjen. */
 export default function ProofForm({ n }: { n: number }) {
   const { state, edit, send, cancel } = useProofForm(n);
+  /* Er opplastingen av, kan han fylle ut skjemaet, men ikke levere. Det står øverst. */
+  const { proofs } = useTour();
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
   const add = useRef<HTMLButtonElement>(null);
@@ -62,9 +65,16 @@ export default function ProofForm({ n }: { n: number }) {
   const whoId = `${id}-hvem`;
   const whoLineId = `${id}-hvem-linje`;
   const alertId = `${id}-kontakt`;
+  const laterId = `${id}-senere`;
 
   return (
     <div className="proof-form">
+      {/* Øverst, så han vet det før han fyller ut: det han skriver, blir ikke liggende til neste gang. */}
+      {!proofs && (
+        <p className="later" id={laterId}>
+          Du kan levere etter jul.
+        </p>
+      )}
       {uploading ? (
         <Uploading
           percent={shownPercent(state)}
@@ -78,7 +88,25 @@ export default function ProofForm({ n }: { n: number }) {
             <h3 className="stub-heading" id={filesId}>
               BILDER ELLER VIDEO
             </h3>
-            <ChosenFiles files={state.files} labelledBy={filesId} onRemove={remove} whenEmpty={add} />
+            <ChosenFiles
+              files={state.files}
+              labelledBy={filesId}
+              onRemove={remove}
+              whenEmpty={add}
+              add={
+                canAdd(state) && (
+                  <button
+                    ref={add}
+                    type="button"
+                    className="add"
+                    aria-describedby={filesId}
+                    onClick={() => picker.current?.click()}
+                  >
+                    LEGG TIL
+                  </button>
+                )
+              }
+            />
             <input
               ref={picker}
               className="picker"
@@ -89,16 +117,6 @@ export default function ProofForm({ n }: { n: number }) {
               aria-hidden="true"
               onChange={pick}
             />
-            <button
-              ref={add}
-              type="button"
-              className="button button--line"
-              aria-describedby={filesId}
-              disabled={!canAdd(state)}
-              onClick={() => picker.current?.click()}
-            >
-              LEGG TIL
-            </button>
             <div className="alert" role="alert">
               {refused.map((refusal) => (
                 <p key={`${state.picks}-${refusal}`}>{REFUSALS[refusal]}</p>
@@ -110,7 +128,7 @@ export default function ProofForm({ n }: { n: number }) {
             <label htmlFor={textId}>HVORDAN GIKK DET?</label>
             <textarea
               id={textId}
-              rows={4}
+              rows={3}
               maxLength={TEXT_MAX}
               value={state.text}
               onChange={(event) => edit({ type: "text", text: event.target.value })}
@@ -126,7 +144,7 @@ export default function ProofForm({ n }: { n: number }) {
                 checked={state.shared}
                 onChange={() => edit({ type: "shared", shared: true })}
               />
-              <span>FAMMEN OG JEG</span>
+              <span>HELE FAMMEN</span>
             </label>
             <label className="option">
               <input
@@ -154,8 +172,8 @@ export default function ProofForm({ n }: { n: number }) {
             ref={submit}
             type="button"
             className="button"
-            aria-describedby={state.noContact ? alertId : undefined}
-            disabled={!canDeliver(state)}
+            aria-describedby={!proofs ? laterId : state.noContact ? alertId : undefined}
+            disabled={!proofs || !canDeliver(state)}
             onClick={send}
           >
             {state.noContact ? "PRØV IGJEN" : "LEVER BEVISET"}

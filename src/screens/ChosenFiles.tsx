@@ -1,4 +1,4 @@
-import type { MouseEvent, RefObject } from "react";
+import type { MouseEvent, ReactNode, RefObject } from "react";
 import type { MediaKind } from "../lib/proof-files";
 
 /** En fil han har valgt, slik lista viser den. url er forhåndsvisningen. Filnavnet vises aldri. */
@@ -11,12 +11,12 @@ type Props<F extends ChosenFile> = {
   onRemove: (file: F) => void;
   /** Dit fokus går når den siste fila er tatt bort. */
   whenEmpty: RefObject<HTMLButtonElement | null>;
+  /** Knappen som legger til flere. Den ligger som et tomt bilde sist i rekka, eller null når det er fullt. */
+  add: ReactNode;
 };
 
-/** Filene han har valgt: en liten forhåndsvisning av hver, med et kryss for å ta den bort. */
-export default function ChosenFiles<F extends ChosenFile>({ files, labelledBy, onRemove, whenEmpty }: Props<F>) {
-  if (files.length === 0) return null;
-
+/** Filene han har valgt, som bilder teipet på talongen, hvert med et kryss for å ta det bort. */
+export default function ChosenFiles<F extends ChosenFile>({ files, labelledBy, onRemove, whenEmpty, add }: Props<F>) {
   /* Knappen han trykket på blir borte. Fokus går til naboen, så det ikke havner utenfor billetten. */
   const remove = (event: MouseEvent<HTMLButtonElement>, file: F) => {
     const item = event.currentTarget.closest("li");
@@ -27,9 +27,9 @@ export default function ChosenFiles<F extends ChosenFile>({ files, labelledBy, o
   };
 
   return (
-    <ul className="chosen" role="list" aria-labelledby={labelledBy}>
+    <ul className="prints" role="list" aria-labelledby={labelledBy}>
       {files.map((file) => (
-        <li key={file.id}>
+        <li className="print" key={file.id}>
           {file.kind === "image" ? (
             <img src={file.url} alt="" />
           ) : (
@@ -50,6 +50,7 @@ export default function ChosenFiles<F extends ChosenFile>({ files, labelledBy, o
           </button>
         </li>
       ))}
+      {add && <li className="print print--add">{add}</li>}
     </ul>
   );
 }

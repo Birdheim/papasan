@@ -130,7 +130,8 @@ html[data-ticket="open"],html[data-ticket="open"] body{background-color:#28251F}
   display:block;width:fit-content;margin:0;padding:.06em .24em .12em .3em;
   border:4px solid;color:var(--stamp-red);
   font-family:var(--font-display);font-weight:400;font-size:44px;line-height:1;letter-spacing:.07em;white-space:nowrap;
-  transform:rotate(-6deg);
+  --lean:-6deg;
+  transform:rotate(var(--lean));
   -webkit-mask:url(../assets/print/ink.png) 0 0 / 160px 160px,linear-gradient(#000 0 0);
   -webkit-mask-composite:xor;
   mask:url(../assets/print/ink.png) 0 0 / 160px 160px,linear-gradient(#000 0 0);
@@ -138,6 +139,23 @@ html[data-ticket="open"],html[data-ticket="open"] body{background-color:#28251F}
 }
 .ticket-done{
   display:flex;align-items:center;gap:18px;padding:2px 20px 26px;text-transform:uppercase;
+}
+
+/* ---------- Billettskriveren ---------- */
+/* Den settes inn av src/stage/printer.ts mens billetten skrives ut: én del bak papiret, og én foran. */
+
+/* Til billetten er ferdig, er det bare å se på. */
+.sheet--printing{touch-action:none}
+.sheet--printing .sheet-body{pointer-events:none}
+.sheet--printing .slip{will-change:transform}
+.printer{position:fixed;pointer-events:none;will-change:transform}
+.printer--front{z-index:2}
+.printer > *{position:absolute;display:block}
+.printer > img:first-child,.printer-shade + img{inset:0;width:100%;height:100%}
+.printer-shade{background:linear-gradient(to top,rgba(13,12,11,.55),rgba(13,12,11,.16) 45%,#0000)}
+.printer-lamp{
+  border-radius:50%;
+  background:radial-gradient(circle at 42% 36%,#FFD9C4 0 12%,#F2543A 34%,#C8301C 72%);
 }
 
 /* ---------- Slik virker det ---------- */
@@ -251,17 +269,19 @@ html[data-ticket="open"],html[data-ticket="open"] body{background-color:#28251F}
 .stamp--slam{
   position:absolute;right:9px;bottom:62px;z-index:1;
   border-width:5px;font-size:min(68px,15.4vw);
-  transform:rotate(-11deg);
+  --lean:-11deg;
   animation:stamp-land .26s cubic-bezier(.6,0,1,.5) .67s backwards;
 }
+/* Beviset er levert: stempelet slås ned på talongen. */
+.stamp--lands{animation:stamp-land .26s cubic-bezier(.6,0,1,.5) .25s backwards}
 @keyframes slip-rise{from{transform:translateY(100vh)}to{transform:translateY(0)}}
 @keyframes stamp-land{
-  from{transform:rotate(-11deg) scale(2.2);opacity:0}
+  from{transform:rotate(var(--lean)) scale(2.2);opacity:0}
   60%{opacity:.85}
-  to{transform:rotate(-11deg) scale(1);opacity:1}
+  to{transform:rotate(var(--lean)) scale(1);opacity:1}
 }
 
-:where(.slip .button,.slip .remove,.slip .option input,.slip .field textarea,.slip .proof-files video):focus-visible{outline-color:var(--black)}
+:where(.slip .button,.slip .remove,.slip .option input,.slip .add,.slip .proof-files video):focus-visible{outline-color:var(--black)}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}

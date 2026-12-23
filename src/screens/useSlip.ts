@@ -1,8 +1,11 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { LOW } from "../stage/pose";
+import { printTicket, type Printing } from "../stage/printer";
 import { calm } from "../stage/seen";
 
 /* Papiret som legges over plakaten: billetten, Backstage og «slik virker det». Det glir opp fra
-   bunnen mens plakaten under dempes, og glir ned igjen. */
+   bunnen mens plakaten under dempes, og glir ned igjen. Billetten skrives ut av billettskriveren
+   (src/stage/printer.ts). */
 
 const IN_MS = 320;
 const OUT_MS = 200;
@@ -29,34 +32,68 @@ function slide(sheet: HTMLElement, up: boolean, dimmed: boolean): Animation[] {
       ];
 }
 
-/** sheet settes på laget. leave lar papiret gli ned, og gjør så det som skal skje etterpå.
+/* Det andre trykket på raden, når han trykker to ganger, skal ikke avbryte utskriften. */
+const GUARD_MS = 350;
+/* Trykker han flere ganger for å få billetten fortere, skal ikke det siste trykket lukke den. */
+const REST_MS = 450;
+
+/** Et trykk, en tast eller et rull gjør utskriften ferdig med en gang. */
+function letHimHurry(printing: Printing): () => void {
+  const began = performance.now();
+  const width = window.innerWidth;
+  const hurry = (event: Event) => {
+    if (event.type === "resize" ? window.innerWidth !== width : performance.now() - began > GUARD_MS) printing.hurry();
+  };
+  const events = ["pointerdown", "keydown", "wheel", "resize"];
+  for (const name of events) window.addEventListener(name, hurry, { passive: true, capture: true });
+  return () => {
+    for (const name of events) window.removeEventListener(name, hurry, { capture: true });
+  };
+}
+
+/** print er måneden når papiret er en billett som skal skrives ut.
+    sheet settes på laget. leave lar papiret gli ned, og gjør så det som skal skje etterpå.
     stayDim: et annet papir tar over, og plakaten er dempet hele tiden.
-    onLaid kalles når papiret ligger der og dekker plakaten. settled er sann fra da av. */
-export function useSlip(onLaid?: () => void) {
+    settled er sann når papiret ligger der og dekker plakaten. */
+export function useSlip(print: number | null = null) {
   const sheet = useRef<HTMLDivElement>(null);
   const leaving = useRef(false);
-  const laid = useRef(onLaid);
   const settled = useRef(false);
   const after = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const printing = useRef<Printing | null>(null);
 
   useLayoutEffect(() => {
     /* Siden under skal ikke rulle. */
     document.documentElement.dataset.ticket = "open";
     const still = calm();
+    const dimmed = performance.now() - goneAt < RELAY_MS;
     /* En adresse uten billett (#/m/13) sendes til plakaten, og har ikke noe papir. */
-    const motions = still || !sheet.current ? [] : slide(sheet.current, true, performance.now() - goneAt < RELAY_MS);
-    const timer = setTimeout(() => {
+    const moving = !still && sheet.current != null;
+    const machine =
+      moving && print != null && window.innerHeight >= LOW ? printTicket(sheet.current!, print, dimmed) : null;
+    printing.current = machine;
+    const motions = moving && !machine ? slide(sheet.current!, true, dimmed) : [];
+    const settle = () => {
       settled.current = true;
-      laid.current?.();
-    }, still ? 0 : IN_MS);
+    };
+    let timer = machine ? undefined : setTimeout(settle, still ? 0 : IN_MS);
+    void machine?.done.then(() => {
+      printing.current = null;
+      timer = setTimeout(settle, REST_MS);
+    });
+    const patient = machine && letHimHurry(machine);
     return () => {
       clearTimeout(timer);
+      patient?.();
+      machine?.stop();
       /* Er papiret borte før det har glidd ned (Tilbake-knappen), er det ikke mer å gjøre. */
       clearTimeout(after.current);
       for (const motion of motions) motion.cancel();
       delete document.documentElement.dataset.ticket;
       goneAt = performance.now();
     };
+    /* Bare når papiret legges på. */
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const leave = useCallback((then: () => void, stayDim = false) => {
@@ -65,6 +102,7 @@ export function useSlip(onLaid?: () => void) {
     if (calm() || !sheet.current) return then();
     /* Fargen rundt siden lysner sammen med plakaten, ikke etterpå. */
     if (!stayDim) document.documentElement.dataset.ticket = "leaving";
+    printing.current?.leave(OUT_MS);
     slide(sheet.current, false, stayDim);
     after.current = setTimeout(then, OUT_MS);
   }, []);

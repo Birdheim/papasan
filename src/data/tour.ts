@@ -4,6 +4,7 @@ import { isOpenAt } from "../lib/schedule";
 import { two } from "../lib/tour";
 import type { Challenge, ProofStatus, Reaction, Role, TourMonth } from "../types";
 import { challengeFrom, monthFromId, proofFrom, reactionFrom } from "./parse";
+import { rehearsedProofs } from "./rehearsal";
 import { REFUSED, ask } from "./server";
 
 /* Turnéen slik serveren gir oss den. Herman får lese alle månedene i ett. Papasan, mor og
@@ -24,7 +25,7 @@ export async function loadTour(role: Role, now: Date, trial = false): Promise<To
     role === "herman" && !trial ? everyChallenge() : openedChallenges(now),
     everyProof("proofs"),
     proofsOn ? everyReaction() : new Map<number, Reaction>(),
-    trial && proofsOn ? everyProof("trialProofs") : new Map<number, ProofStatus>(),
+    trial ? everyTrial() : new Map<number, ProofStatus>(),
   ]);
   return NUMBERS.map((n) => {
     const month: TourMonth = {
@@ -83,6 +84,11 @@ async function everyProof(name: "proofs" | "trialProofs"): Promise<Map<number, P
     if (n && proof) found.set(n, proof);
   }
   return found;
+}
+
+/** Hermans prøver. Er opplastingen av, ligger de bare på telefonen hans. */
+async function everyTrial(): Promise<Map<number, ProofStatus>> {
+  return proofsOn ? everyProof("trialProofs") : rehearsedProofs();
 }
 
 /** Alle fire: hele reactions i én lesing. */

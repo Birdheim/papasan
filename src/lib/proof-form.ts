@@ -19,7 +19,7 @@ export type FormFile = { id: string; size: number };
 export type FormState<F extends FormFile> = {
   files: F[];
   text: string;
-  /** FAMMEN OG JEG er valgt fra start. */
+  /** HELE FAMMEN er valgt fra start. */
   shared: boolean;
   /** Grunnene til at noe ikke slapp inn sist han valgte filer. */
   refused: Refusal[];

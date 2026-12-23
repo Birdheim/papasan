@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { proofsOn } from "../firebase";
 import { now } from "../lib/clock";
 import { pictureMonths } from "../lib/poster";
 import { thumbsFor } from "../lib/proof-cache";
@@ -14,7 +13,7 @@ import type { TourMonth } from "../types";
     det. Det spørres bare om bevis den som ser på, får lese (rowPicture i src/lib/poster.ts),
     og med bryteren av spørres det ikke om noe. */
 export function usePictures(months: readonly TourMonth[] | null): ReadonlyMap<number, string | null> {
-  const { role, contents } = useTour();
+  const { role, proofs, contents } = useTour();
   /* Det lageret har. Er bildet der fra før, for eksempel når han kommer tilbake fra en billett,
      er det med fra første tegning. */
   const known = useSyncExternalStore(contents.subscribe, contents.known, contents.known);
@@ -24,8 +23,8 @@ export function usePictures(months: readonly TourMonth[] | null): ReadonlyMap<nu
      levering, leses ikke en gang til. */
   useEffect(() => {
     if (months == null || role == null) return;
-    for (const { n, deliveredAt } of pictureMonths(months, role, now(), proofsOn)) contents.want(n, deliveredAt);
-  }, [months, role, contents]);
+    for (const { n, deliveredAt } of pictureMonths(months, role, now(), proofs)) contents.want(n, deliveredAt);
+  }, [months, role, proofs, contents]);
 
-  return thumbsFor(months == null || role == null ? [] : pictureMonths(months, role, now(), proofsOn), known);
+  return thumbsFor(months == null || role == null ? [] : pictureMonths(months, role, now(), proofs), known);
 }

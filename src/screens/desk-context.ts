@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { formAt, type Desk } from "../lib/proof-desk";
 import type { MediaKind } from "../lib/proof-files";
-import { isGuarded, type FormAction, type FormState } from "../lib/proof-form";
+import { isGuarded, isUploading, type FormAction, type FormState } from "../lib/proof-form";
 
 /* Det billetten og bevisskjemaet får fra skranken (ProofDesk). Skjemaene ligger der, over
    sidene, så de står som han forlot dem når en billett lukkes og åpnes igjen. */
@@ -43,9 +43,14 @@ export function useProofForm(n: number): ProofFormValue {
   };
 }
 
-/** Er beviset for denne måneden på vei opp akkurat nå? Uten skranken (bryteren er av) er
-    ingenting det. */
+/** Er beviset for denne måneden på vei opp akkurat nå? */
 export function useSending(n: number | null): boolean {
   const value = useContext(ProofDeskContext);
   return value != null && n != null && isGuarded(formAt(value.desk, n));
+}
+
+/** Er det opplastingen som står på billetten for denne måneden? Også når den er ferdig, til turnéen er hentet igjen. */
+export function useUploading(n: number | null): boolean {
+  const value = useContext(ProofDeskContext);
+  return value != null && n != null && isUploading(formAt(value.desk, n));
 }

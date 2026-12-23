@@ -30,7 +30,7 @@ const filled = (): State => after([picked(a, b), { type: "text", text: "Tekst" }
 const sending = (): State => after([{ type: "send" }], filled());
 
 describe("skjemaet fra start", () => {
-  it("er tomt, med FAMMEN OG JEG valgt", () => {
+  it("er tomt, med HELE FAMMEN valgt", () => {
     const state = emptyForm<FormFile>();
     expect(state.files).toEqual([]);
     expect(state.text).toBe("");

@@ -1,10 +1,11 @@
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore/lite";
 import type { UploadTask } from "firebase/storage";
-import { db, loadStorage, type StorageKit } from "../firebase";
+import { db, loadStorage, proofsOn, type StorageKit } from "../firebase";
 import { isThumb, thumbOf } from "../lib/thumb";
 import { two } from "../lib/tour";
 import { NoContactError, type ProofContent, type ProofFile, type Stamp } from "../types";
 import { proofContentFrom, proofFrom } from "./parse";
+import { forgetRehearsed, rehearse, rehearsedContent, shareRehearsed } from "./rehearsal";
 import { REFUSED, ask, codeOf, noContact } from "./server";
 
 /* Beviset: innholdet, filene, levering, deling og Hermans stempel.
@@ -12,7 +13,8 @@ import { REFUSED, ask, codeOf, noContact } from "./server";
    brukes aldri: det kan si noe privat. Storage hentes for seg (loadStorage), så denne fila
    kan lastes sammen med resten av siden uten å dra det med seg.
    Herman kan prøve en levering selv. Det han leverer da, er et prøvebevis (trial): det går
-   samme vei, men ligger på egne steder, så Papasans måneder aldri blir rørt.
+   samme vei, men ligger på egne steder, så Papasans måneder aldri blir rørt. Er opplastingen av
+   (proofsOn er false), blir prøven på telefonen hans (rehearsal.ts).
    Ingenting her skriver et filnavn, en tekst eller en adresse i konsollen. Bare koder. */
 
 /** Så langt er leveringen kommet, i byte. */
@@ -78,6 +80,7 @@ async function insist<T>(read: () => Promise<T>): Promise<T> {
 /** Innholdet i beviset, eller null når vi ikke får lese det (ikke delt, eller finnes ikke).
     Kaster NoContactError når serveren ikke kan nås. trial leser prøvebeviset i stedet. */
 export async function loadProofContent(n: number, trial = false): Promise<ProofContent | null> {
+  if (trial && !proofsOn) return rehearsedContent(n);
   const answer = await ask(() => getDoc(doc(db, placeOf(trial).contents, two(n))));
   return answer === REFUSED ? null : proofContentFrom(answer.data());
 }
@@ -86,6 +89,8 @@ export async function loadProofContent(n: number, trial = false): Promise<ProofC
     Adressen virker uten innlogging for den som har den, så den skal bare brukes til å vise
     fila, og aldri lagres eller skrives noe sted. */
 export function fileUrl(path: string): Promise<string> {
+  /* En prøve som bare ligger på telefonen, har adressen sin alt. */
+  if (path.startsWith("blob:")) return Promise.resolve(path);
   return insist(async () => {
     const { sdk, storage } = await loadStorage();
     return sdk.getDownloadURL(sdk.ref(storage, path));
@@ -126,6 +131,7 @@ export function deliver(
   makeThumb: (files: readonly File[]) => Promise<string> = thumbOf,
   trial = false,
 ): Delivery {
+  if (trial && !proofsOn) return rehearse(n, input, onProgress, makeThumb, () => new DeliveryCancelled());
   const month = two(n);
   const place = placeOf(trial);
   const total = input.files.reduce((sum, file) => sum + file.size, 0);
@@ -285,6 +291,7 @@ export function deliver(
 /** Gjør et bevis som var «bare jeg» synlig for de andre. Kaster NoContactError når serveren ikke kan nås.
     trial gjelder prøvebeviset. Det merkes som delt på samme måte, men er fortsatt bare Hermans. */
 export async function shareProof(n: number, trial = false): Promise<void> {
+  if (trial && !proofsOn) return shareRehearsed(n);
   const proof = doc(db, placeOf(trial).status, two(n));
   if ((await ask(() => updateDoc(proof, { shared: true }))) !== REFUSED) return;
   /* Nektet. Er det delt allerede, for eksempel fra en annen telefon, er det som det skal. */
@@ -300,6 +307,7 @@ export async function shareProof(n: number, trial = false): Promise<void> {
     Filene går først: innholdet er det eneste stedet stiene deres står. Dokumentene slettes først
     når alle filene er borte, og begge i samme omgang. */
 export async function removeTrial(n: number): Promise<void> {
+  if (!proofsOn) return forgetRehearsed(n);
   const content = doc(db, TRIAL.contents, two(n));
   const paths = proofContentFrom((await insist(() => getDoc(content))).data())?.files.map(({ path }) => path) ?? [];
   if (paths.length > 0) {

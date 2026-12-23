@@ -98,6 +98,8 @@ const fake = vi.hoisted(() => {
     loadFails: null as unknown,
     loads: 0,
     storage: { maxUploadRetryTime: 600_000 },
+    /** Er opplastingen på? */
+    proofsOn: true,
     /** Det Firestore ble bedt om, i rekkefølge. */
     asked: [] as { what: string; path: string; fields?: Record<string, unknown> }[],
     documents: new Map<string, Record<string, unknown>>(),
@@ -115,6 +117,9 @@ const fake = vi.hoisted(() => {
 
 vi.mock("../firebase", () => ({
   db: {},
+  get proofsOn() {
+    return fake.proofsOn;
+  },
   loadStorage: () => {
     fake.loads++;
     if (fake.loadFails) return Promise.reject(fake.loadFails);

@@ -16,11 +16,18 @@ function month(proof: ProofStatus | null = null, stamped: Reaction | null = null
 const audience: Role[] = ["mor", "minstemann"];
 const others: Role[] = ["herman", "mor", "minstemann"];
 
-describe("stubParts med bryteren av", () => {
-  it("ingen har noen talong, uansett rolle og uansett hva som er levert", () => {
-    const months = [month(), month(unshared), month(shared), month(shared, reaction)];
+describe("stubParts med opplastingen av", () => {
+  it("Papasan ser skjemaet på en åpen måned, og ikke noe annet", () => {
+    expect(stubParts(month(), "papasan", false)).toEqual(stubParts(month(), "papasan", true));
+    expect(stubParts({ ...month(), challenge: null }, "papasan", false)).toBeNull();
+  });
+
+  it("ingen andre har noen talong, og et levert bevis vises ikke for noen", () => {
+    for (const role of others) expect(stubParts(month(), role, false)).toBeNull();
     for (const role of ROLES) {
-      for (const m of months) expect(stubParts(m, role, false)).toBeNull();
+      for (const m of [month(unshared), month(shared), month(shared, reaction)]) {
+        expect(stubParts(m, role, false)).toBeNull();
+      }
     }
   });
 });

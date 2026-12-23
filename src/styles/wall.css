@@ -47,7 +47,28 @@ html.fits .walk{padding-bottom:0}
 /* Foran plakaten, før navnene er her: arket med logoen, og ingenting annet. Det går ned forbi vinduet. */
 html[data-screen="poster"] .poster--door{min-height:calc(100vh + 40px)}
 html[data-screen="poster"] .poster--door .rows{visibility:hidden}
-/* Arket slik det var, mens det nye tones inn over det (Stage.tsx) */
+/* Det arket henger i. Mens det rulles sammen eller ut (src/stage/roll.ts), går dette opp eller ned forbi
+   arket, og det under den nederste kanten synes ikke. */
+.hang{position:relative;z-index:1}
+.hang--rolling{clip-path:inset(-40px -40px 0);will-change:transform}
+.hang--rolling > div{will-change:transform}
+.hang--wound{visibility:hidden}
+/* Rullen: baksiden av papiret, med skygge under. */
+.roll{
+  position:absolute;z-index:2;top:var(--top);left:calc(50% - var(--sheet) / 2 - 3px);
+  width:calc(var(--sheet) + 6px);height:58px;
+  will-change:transform;pointer-events:none;
+}
+.roll::before{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(to bottom,#4f4a42,#a8a192 10%,#e9e4d7 27%,#f5f1e7 38%,#ddd7c9 56%,#9a9384 80%,#443f38);
+  clip-path:polygon(0 4%,1.2% 0,40% 1.5%,98.6% 0,100% 6%,99.4% 48%,100% 97%,98.8% 100%,55% 98.5%,.9% 100%,0 95%,.7% 52%);
+}
+.roll::after{
+  content:"";position:absolute;left:4px;right:4px;top:100%;height:30px;
+  background:linear-gradient(to bottom,rgba(13,12,11,.55),rgba(13,12,11,0));
+}
+/* Arket slik det var, mens det nye legges over det (Stage.tsx) */
 .walk > .poster--before{position:absolute;top:var(--top);left:calc(50% - var(--sheet) / 2);margin:0;z-index:0}
 
 /* Veggen: en boks uten størrelse der 0,0 er arkets øvre midtpunkt. Bildene legges i veggens egne mål
@@ -99,7 +120,7 @@ html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-orig
 /* En beskjed er en svart lapp på veggen, så den kan leses. */
 .notice{width:fit-content;margin:0 0 10px;padding:9px 12px 10px;background:var(--black);font-family:var(--font-body);font-weight:700;font-size:17px;line-height:1.35}
 .notice:empty{position:absolute;margin:0;padding:0}
-:where(.button,.close,.remove,.option input,.field textarea,.proof-files video):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
+:where(.button,.close,.remove,.add,.option input,.proof-files video):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
 
 /* ---------- En ny måned: teipen tas av ---------- */
 /* Bitene lages i src/stage/tape.ts og ligger over det røde navnet.

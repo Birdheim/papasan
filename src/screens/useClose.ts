@@ -24,11 +24,11 @@ const isOutside = (target: EventTarget) => target instanceof Element && target.c
 /** Papiret over plakaten, og veiene ut av det: krysset, som fortsatt er en lenke til plakaten,
     Escape, og et trykk utenfor papiret (outside settes på laget). busy er mens det ikke kan lukkes.
     close kan ta med noe som skal skje når papiret er borte. stayDim: et annet papir kommer med en
-    gang, og plakaten er dempet hele tiden. */
-export function useClose(busy = false) {
+    gang, og plakaten er dempet hele tiden. print er måneden når papiret er en billett som skrives ut. */
+export function useClose(busy = false, print: number | null = null) {
   const navigate = useNavigate();
   const state: unknown = useLocation().state;
-  const { sheet, leave, settled } = useSlip();
+  const { sheet, leave, settled } = useSlip(print);
   const fromPoster = says(state, "fromPoster");
   const fromArchive = says(state, "fromArchive");
 
@@ -70,6 +70,10 @@ export function useClose(busy = false) {
       const writing = field instanceof HTMLTextAreaElement;
       began.current = settled.current && isOutside(event.target) && !writing;
       if (writing && isOutside(event.target)) field.blur();
+    },
+    /* Mens papiret er på vei, skal ikke et trykk ved siden av ta fokus fra det. */
+    onMouseDown: (event: MouseEvent) => {
+      if (!settled.current && isOutside(event.target)) event.preventDefault();
     },
     onClick: (event: MouseEvent) => {
       if (began.current && isOutside(event.target)) close();

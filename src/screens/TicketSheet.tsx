@@ -1,6 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { proofsOn } from "../firebase";
 import { FACES, HOUSE, faceOf } from "../lib/faces";
 import { em, fitTicket } from "../lib/lineup";
 import { deadlineDay, openingDay, osloDate } from "../lib/schedule";
@@ -8,20 +7,22 @@ import { stubParts } from "../lib/stub";
 import { parseMonth } from "../lib/ticket";
 import { MONTHS } from "../lib/tour";
 import { useTour } from "../tour/context";
-import { useSending } from "./desk-context";
+import { useSending, useUploading } from "./desk-context";
 import ProofStub from "./ProofStub";
 import { useClose } from "./useClose";
 
 /** Billetten for én måned, over plakaten. Åpen når vi har utfordringen, ellers låst. */
 export default function TicketSheet() {
   const n = parseMonth(useParams().n);
-  const { role, months } = useTour();
+  const { role, months, proofs } = useTour();
   const ticket = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   /* Skranken (ProofDesk) vet om beviset for denne måneden er på vei opp. Da skal billetten
      ikke kunne lukkes ved et uhell: verken krysset eller Escape virker, og AVBRYT er veien ut. */
   const busy = useSending(n);
-  const { sheet, onClick, outside } = useClose(busy);
+  /* Står opplastingen på billetten, er det den han kommer tilbake til, og da skrives ingenting ut. */
+  const uploading = useUploading(n);
+  const { sheet, onClick, outside } = useClose(busy, uploading ? null : n);
 
   /* Fokus går til billetten når den åpnes, og tilbake til raden når den lukkes. Har talongen
      alt tatt fokus, får den beholde det: åpnes billetten midt i en opplasting (han gikk tilbake
@@ -38,13 +39,18 @@ export default function TicketSheet() {
     };
   }, [n]);
 
+  /* Måneden han sto på uten bevis. Kommer beviset mens billetten er oppe, er det nettopp levert,
+     og da slås stempelet ned mens han ser på. */
+  const [waited, setWaited] = useState<number | null>(null);
+  const waiting = n != null && months != null && months[n - 1].proof == null;
+  if (waiting && waited !== n) setWaited(n);
+
   if (n == null) return <Navigate to="/" replace />;
   if (months == null || role == null) return null;
 
   const month = months[n - 1];
   const { challenge, proof } = month;
-  /* Talongen under utfordringen. Er bryteren av, finnes den ikke. */
-  const parts = stubParts(month, role, proofsOn);
+  const parts = stubParts(month, role, proofs);
 
   const name = MONTHS[n - 1].name;
   /* Navnet står i månedens egen skrift, som på plakaten. */
@@ -110,7 +116,7 @@ export default function TicketSheet() {
             </p>
             {challenge && proof && (
               <p className="ticket-done">
-                <span className="stamp">GJORT</span> <span>{osloDate(proof.deliveredAt)}</span>
+                <span className={waited === n ? "stamp stamp--lands" : "stamp"}>GJORT</span> <span>{osloDate(proof.deliveredAt)}</span>
               </p>
             )}
             {/* key: en annen måned er en annen talong, med sitt eget skjema. */}

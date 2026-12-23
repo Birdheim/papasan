@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMatch, useNavigate } from "react-router-dom";
 import { monthFromSearch, withoutMonth } from "../lib/ticket";
 import Door from "../screens/Door";
@@ -39,10 +39,6 @@ function Front({ children }: { children: ReactNode }) {
      ikke av seg selv; de finner den bak passet. */
   const [introDone, setIntroDone] = useState(introSeen);
   const intro = role === "papasan" && !introDone;
-  /* Lappen ligger over plakaten. Først da kommer navnene på arket, så han aldri ser det skifte. */
-  const [laid, setLaid] = useState(false);
-  if (laid && !intro) setLaid(false);
-
   const lost = session.status === "no-contact" || (role != null && !intro && tour.status === "no-contact");
   const door = lost || session.status === "signed-out" || session.status === "not-on-list";
   const [phase, setPhase] = useState<Phase>(() => (arrivedBefore() ? "near" : "far"));
@@ -55,8 +51,10 @@ function Front({ children }: { children: ReactNode }) {
   }
   if (door && phase !== "far") setPhase("far");
 
-  const rows = !lost && (!intro || laid) ? months : null;
-  const inside = rows != null && !intro && phase === "near";
+  /* Arket rulles sammen når noen er sluppet inn, og rulles ut med navnene når lappen er borte. */
+  const who = role == null || lost ? null : trial ? "trial" : role;
+  const rows = lost || intro ? null : months;
+  const inside = rows != null && phase === "near";
 
   const open = [useMatch("/m/:n"), useMatch("/backstage")].some((match) => match != null);
 
@@ -72,15 +70,13 @@ function Front({ children }: { children: ReactNode }) {
     navigate(`/m/${linked}`, { replace: true });
   }, [inside, linked, navigate]);
 
-  const onLaid = useCallback(() => setLaid(true), []);
-
   return (
     <>
       <Stage
         phase={phase}
         onPhase={setPhase}
+        who={who}
         months={rows}
-        go={rows != null && !intro}
         covered={intro || (inside && (open || linked != null))}
         replay={trial}
       />
@@ -95,7 +91,6 @@ function Front({ children }: { children: ReactNode }) {
       )}
       {intro && (
         <FirstVisit
-          onLaid={onLaid}
           onContinue={() => {
             if (!trial) markIntroSeen();
             setIntroDone(true);

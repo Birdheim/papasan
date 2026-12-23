@@ -8,7 +8,7 @@ export default function ReactionView({ reaction }: { reaction: Reaction }) {
   return (
     <div className="reaction">
       <p className="ticket-done">
-        {STAMP_WORDS[reaction.stamp]} <span>{osloDate(reaction.stampedAt)}</span>
+        <span className="stamp">{STAMP_WORDS[reaction.stamp]}</span> <span>{osloDate(reaction.stampedAt)}</span>
       </p>
       {reaction.comment.trim() !== "" && <p className="ticket-text">{reaction.comment}</p>}
     </div>
