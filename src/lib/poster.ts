@@ -56,13 +56,14 @@ export function rowMark(state: RowState, month: TourMonth, role: Role, proofsOn:
 }
 
 /** Kan raden få det lille bildet fra beviset? Bare en spilt rad, og bare når den som ser på,
-    får lese beviset: Papasan alltid, de andre tre når det er delt. Da er det samme svar som
-    for selve beviset på billetten (stubParts i stub.ts).
+    får lese beviset: Papasan alltid, de andre tre når det er delt. Et bevis som er skjult
+    (hidden), er Papasans, sett av Herman i Papasans visning, og det får han ikke lese. Da er
+    det samme svar som for selve beviset på billetten (stubParts i stub.ts).
     Svaret bestemmer også om raden holder av plass til bildet, og om serveren blir spurt: det
     spørres aldri om et bevis en ikke får lese. Er bryteren av (proofsOn er false), får ingen
     rad noe bilde, og ingenting leses. */
 export function rowPicture(state: RowState, month: TourMonth, role: Role, proofsOn: boolean): boolean {
-  if (!proofsOn || state !== "played" || month.proof == null) return false;
+  if (!proofsOn || state !== "played" || month.proof == null || month.proof.hidden) return false;
   return role === "papasan" || month.proof.shared;
 }
 

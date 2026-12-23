@@ -11,6 +11,8 @@ import { REFUSED, ask, codeOf, noContact } from "./server";
    Filene ligger i Storage, på proof/{måned}/{tilfeldig navn}. Navnet på fila fra telefonen
    brukes aldri: det kan si noe privat. Storage hentes for seg (loadStorage), så denne fila
    kan lastes sammen med resten av siden uten å dra det med seg.
+   Herman kan prøve en levering selv. Det han leverer da, er et prøvebevis (trial): det går
+   samme vei, men ligger på egne steder, så Papasans måneder aldri blir rørt.
    Ingenting her skriver et filnavn, en tekst eller en adresse i konsollen. Bare koder. */
 
 /** Så langt er leveringen kommet, i byte. */
@@ -29,6 +31,15 @@ export class DeliveryCancelled extends Error {}
 
 /** Serveren tok ikke imot beviset, for eksempel fordi måneden allerede er levert. */
 export class DeliveryRefused extends Error {}
+
+/* Hvor et bevis ligger: Papasans eget, og Hermans prøvebevis. folder er mappa i Storage,
+   status og contents er samlingene i Firestore. */
+const REAL = { folder: "proof", status: "proofs", contents: "proofContents" } as const;
+const TRIAL = { folder: "trial", status: "trialProofs", contents: "trialProofContents" } as const;
+
+function placeOf(trial: boolean): typeof REAL | typeof TRIAL {
+  return trial ? TRIAL : REAL;
+}
 
 /* Grensene reglene setter (firestore.rules). Det som er over, ville blitt nektet uansett,
    så det stoppes her før noe er lastet opp. */
@@ -65,9 +76,9 @@ async function insist<T>(read: () => Promise<T>): Promise<T> {
 }
 
 /** Innholdet i beviset, eller null når vi ikke får lese det (ikke delt, eller finnes ikke).
-    Kaster NoContactError når serveren ikke kan nås. */
-export async function loadProofContent(n: number): Promise<ProofContent | null> {
-  const answer = await ask(() => getDoc(doc(db, "proofContents", two(n))));
+    Kaster NoContactError når serveren ikke kan nås. trial leser prøvebeviset i stedet. */
+export async function loadProofContent(n: number, trial = false): Promise<ProofContent | null> {
+  const answer = await ask(() => getDoc(doc(db, placeOf(trial).contents, two(n))));
   return answer === REFUSED ? null : proofContentFrom(answer.data());
 }
 
@@ -106,14 +117,17 @@ function remove(kit: StorageKit, path: string, waits: readonly number[]): void {
     Filene lastes opp én om gangen. Til slutt skrives innholdet og selve leveringen i samme
     omgang, så det aldri finnes det ene uten det andre.
     Det lille bildet til plakaten (thumb) lages her, av det første bildet. makeThumb er til
-    testene, som ikke har noe lerret å tegne på. */
+    testene, som ikke har noe lerret å tegne på.
+    trial leverer et prøvebevis. Alt går likt for seg, bare stedene er andre. */
 export function deliver(
   n: number,
   input: { files: File[]; text: string; shared: boolean },
   onProgress: (progress: DeliveryProgress) => void,
   makeThumb: (files: readonly File[]) => Promise<string> = thumbOf,
+  trial = false,
 ): Delivery {
   const month = two(n);
+  const place = placeOf(trial);
   const total = input.files.reduce((sum, file) => sum + file.size, 0);
   /* Stiene dette forsøket har begynt å laste opp til. */
   const started: string[] = [];
@@ -187,7 +201,7 @@ export function deliver(
     try {
       for (const file of input.files) {
         if (halted) throw halted;
-        const path = `proof/${month}/${crypto.randomUUID()}`;
+        const path = `${place.folder}/${month}/${crypto.randomUUID()}`;
         const base = before;
         started.push(path);
         const task = sdk.uploadBytesResumable(sdk.ref(storage, path), file, { contentType: file.type });
@@ -236,8 +250,8 @@ export function deliver(
 
     writing = true;
     const batch = writeBatch(db);
-    batch.set(doc(db, "proofContents", month), { text: input.text, files, thumb });
-    batch.set(doc(db, "proofs", month), { deliveredAt: serverTimestamp(), shared: input.shared });
+    batch.set(doc(db, place.contents, month), { text: input.text, files, thumb });
+    batch.set(doc(db, place.status, month), { deliveredAt: serverTimestamp(), shared: input.shared });
     if ((await ask(() => batch.commit())) === REFUSED) throw new DeliveryRefused();
   }
 
@@ -268,15 +282,45 @@ export function deliver(
   };
 }
 
-/** Gjør et bevis som var «bare jeg» synlig for de andre. Kaster NoContactError når serveren ikke kan nås. */
-export async function shareProof(n: number): Promise<void> {
-  const proof = doc(db, "proofs", two(n));
+/** Gjør et bevis som var «bare jeg» synlig for de andre. Kaster NoContactError når serveren ikke kan nås.
+    trial gjelder prøvebeviset. Det merkes som delt på samme måte, men er fortsatt bare Hermans. */
+export async function shareProof(n: number, trial = false): Promise<void> {
+  const proof = doc(db, placeOf(trial).status, two(n));
   if ((await ask(() => updateDoc(proof, { shared: true }))) !== REFUSED) return;
   /* Nektet. Er det delt allerede, for eksempel fra en annen telefon, er det som det skal. */
   const now = await insist(() => getDoc(proof));
   if (proofFrom(now.data())?.shared) return;
   console.error("firestore/permission-denied");
   throw new NoContactError("permission-denied");
+}
+
+/** Sletter prøvebeviset for måneden: filene, innholdet og selve leveringen, så Herman kan prøve
+    på nytt. Er det ikke noe der, er det som det skal. Kaster NoContactError når noe ikke lot seg
+    slette. Da er det bare å kalle den igjen.
+    Filene går først: innholdet er det eneste stedet stiene deres står. Dokumentene slettes først
+    når alle filene er borte, og begge i samme omgang. */
+export async function removeTrial(n: number): Promise<void> {
+  const content = doc(db, TRIAL.contents, two(n));
+  const paths = proofContentFrom((await insist(() => getDoc(content))).data())?.files.map(({ path }) => path) ?? [];
+  if (paths.length > 0) {
+    await insist(async () => {
+      const kit = await loadStorage();
+      await Promise.all(paths.map((path) => removeStored(kit, path)));
+    });
+  }
+  const batch = writeBatch(db);
+  batch.delete(content);
+  batch.delete(doc(db, TRIAL.status, two(n)));
+  await insist(() => batch.commit());
+}
+
+/** Sletter én fil, og sier fra når det ikke går. En fil som ikke finnes, er alt slettet. */
+async function removeStored(kit: StorageKit, path: string): Promise<void> {
+  try {
+    await kit.sdk.deleteObject(kit.sdk.ref(kit.storage, path));
+  } catch (error) {
+    if (codeOf(error) !== "storage/object-not-found") throw error;
+  }
 }
 
 /** Hermans stempel og kommentar. Erstatter det som sto der. Kaster NoContactError når serveren ikke kan nås. */

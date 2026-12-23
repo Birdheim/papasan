@@ -9,7 +9,7 @@ export type Session =
   | { status: "signed-out" }
   | { status: "not-on-list" }
   | { status: "no-contact" }
-  | { status: "guest"; role: Role };
+  | { status: "guest"; role: Role; /** Adressen han er logget inn med. */ email: string };
 
 export type Snapshot = {
   session: Session;
@@ -35,6 +35,7 @@ export type SessionMachine = {
   getSnapshot: () => Snapshot;
   signIn: () => void;
   retry: () => void;
+  signOut: () => void;
 };
 
 export function createSessionMachine(deps: Deps): SessionMachine {
@@ -69,7 +70,7 @@ export function createSessionMachine(deps: Deps): SessionMachine {
       (role) => {
         if (id !== lookup) return;
         if (role) {
-          set({ session: { status: "guest", role } });
+          set({ session: { status: "guest", role, email: address } });
         } else {
           /* Feil konto logges ut, men beskjeden blir stående til han velger en annen. */
           set({ session: { status: "not-on-list" } });
@@ -148,6 +149,16 @@ export function createSessionMachine(deps: Deps): SessionMachine {
       } else {
         set({ session: { status: "signed-out" } });
       }
+    },
+
+    /** LOGG UT. Døra kommer med en gang, og venter ikke på Firebase. Et oppslag som er på vei,
+        teller ikke lenger. */
+    signOut() {
+      lookup++;
+      attempt++;
+      email = null;
+      set({ session: { status: "signed-out" }, interrupted: false });
+      void deps.signOutQuietly();
     },
   };
 }

@@ -8,6 +8,7 @@ import {
   deliver,
   fileUrl,
   loadProofContent,
+  removeTrial,
   shareProof,
   stampProof,
   type Delivery,
@@ -690,5 +691,192 @@ describe("hele gangen: levert som «bare jeg», så delt, så stemplet", () => {
       DeliveryRefused,
     );
     await emptied("proof/01", [path]);
+  });
+});
+
+describe("Herman prøver en levering selv, i Papasans visning", () => {
+  /** Turnéen slik Herman får den når han ser det Papasan ser. */
+  const asPapasan = () => loadTour("papasan", IN_MAY, true);
+
+  /** Papasans måneder og filer, for å se at ingenting av det Herman gjør, rører dem. */
+  async function untouched(): Promise<unknown> {
+    const paths = ["01", "02", "03"].flatMap((month) => [`proofs/${month}`, `proofContents/${month}`, `reactions/${month}`]);
+    return {
+      documents: await Promise.all(paths.map(stored)),
+      files: await Promise.all(["01", "02", "03"].map((month) => storedUnder(env, `proof/${month}`))),
+    };
+  }
+
+  it("hele gangen: levert, sett, delt og slettet, og så levert på nytt", async () => {
+    const before = await untouched();
+    await signIn(HERMAN);
+    /* Papasans egne bevis står der: februar er ikke delt og er skjult, mars er delt. */
+    const first = await asPapasan();
+    expect(first.map((month) => month.proof).slice(0, 4)).toStrictEqual([
+      null,
+      { deliveredAt: DELIVERED, shared: false, hidden: true },
+      { deliveredAt: DELIVERED, shared: true },
+      null,
+    ]);
+
+    const small = file(1000, "image/png", 1);
+    const large = file(700 * 1024, "video/mp4", 2);
+    const seen: DeliveryProgress[] = [];
+    const input = { files: [small, large], text: TEXT, shared: false };
+    await deliver(1, input, (progress) => seen.push({ ...progress }), withThumb, true).done;
+    expect(seen.at(-1)).toEqual({ sent: small.size + large.size, total: small.size + large.size });
+
+    /* På serveren: dokumentene og filene ligger for seg selv. */
+    expect(Object.keys((await stored("trialProofs/01"))!).sort()).toEqual(["deliveredAt", "shared"]);
+    const kept = await stored("trialProofContents/01");
+    expect(kept).toMatchObject({ text: TEXT, thumb: THUMB });
+    const paths = (kept!.files as { path: string }[]).map(({ path }) => path);
+    for (const path of paths) expect(path).toMatch(/^trial\/01\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(await storedUnder(env, "trial/01")).toEqual([...paths].sort());
+    expect(JSON.stringify(kept)).not.toContain(NAME);
+
+    /* På siden: raden er spilt, og billetten viser beviset og filene. */
+    const tried = (await asPapasan())[0];
+    expect(tried.proof).toStrictEqual({ deliveredAt: expect.any(Date), shared: false, trial: true });
+    expect(tried.reaction).toBeNull();
+    await expect(loadProofContent(1, true)).resolves.toEqual({ text: TEXT, files: kept!.files, thumb: THUMB });
+    const shown = await fetch(await fileUrl(paths[1]));
+    expect(shown.headers.get("content-type")).toBe("video/mp4");
+    expect(new Uint8Array(await shown.arrayBuffer())).toEqual(bytes(700 * 1024, 2));
+
+    await shareProof(1, true);
+    await expect(shareProof(1, true)).resolves.toBeUndefined();
+    expect((await asPapasan())[0].proof).toStrictEqual({ ...tried.proof!, shared: true });
+    /* I Hermans egen visning finnes det ikke, og det kan ikke leveres to ganger. */
+    expect((await loadTour("herman", IN_MAY))[0].proof).toBeNull();
+    await expect(deliver(1, input, () => {}, withThumb, true).done).rejects.toBeInstanceOf(DeliveryRefused);
+
+    await removeTrial(1);
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    expect(await stored("trialProofContents/01")).toBeUndefined();
+    await emptied("trial/01");
+    expect((await asPapasan())[0].proof).toBeNull();
+
+    await deliver(1, { ...input, files: [small] }, () => {}, withThumb, true).done;
+    expect((await asPapasan())[0].proof?.trial).toBe(true);
+    expect(await untouched()).toEqual(before);
+  });
+
+  it("ingen andre ser prøvebeviset, heller ikke når det er delt", async () => {
+    await signIn(HERMAN);
+    await deliver(1, { files: [file(1000, "image/png")], text: TEXT, shared: true }, () => {}, withThumb, true).done;
+    const path = (await loadProofContent(1, true))!.files[0].path;
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [email, role] of [
+      [PAPASAN, "papasan"],
+      [MOR, "mor"],
+      [MINSTEMANN, "minstemann"],
+      [STRANGER, "papasan"],
+      [null, "papasan"],
+    ] as [string | null, Role][]) {
+      await (email ? signIn(email) : signOut(auth));
+      const who = email ?? "ikke logget inn";
+      expect((await loadTour(role, IN_MAY))[0].proof, who).toBeNull();
+      expect((await loadTour(role, IN_MAY, true))[0].proof, who).toBeNull();
+      await expect(loadProofContent(1, true), who).resolves.toBeNull();
+      await expect(fileUrl(path), who).rejects.toBeInstanceOf(NoContactError);
+    }
+  });
+
+  it("ingen andre får levere, dele eller slette et prøvebevis", async () => {
+    await signIn(HERMAN);
+    await deliver(1, { files: [file(1000, "image/png")], text: TEXT, shared: false }, () => {}, withThumb, true).done;
+    const files = await storedUnder(env, "trial/01");
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const email of [PAPASAN, MOR, MINSTEMANN, STRANGER, null]) {
+      await (email ? signIn(email) : signOut(auth));
+      const who = email ?? "ikke logget inn";
+      const delivery = deliver(5, { files: [file(1000, "image/png")], text: TEXT, shared: true }, () => {}, withThumb, true);
+      await expect(delivery.done, who).rejects.toBeInstanceOf(DeliveryRefused);
+      await expect(shareProof(1, true), who).rejects.toBeInstanceOf(NoContactError);
+      await expect(removeTrial(1), who).rejects.toBeInstanceOf(NoContactError);
+    }
+    expect(await stored("trialProofs/05")).toBeUndefined();
+    expect(await storedUnder(env, "trial/05")).toEqual([]);
+    expect(await stored("trialProofs/01")).toMatchObject({ shared: false });
+    expect(await storedUnder(env, "trial/01")).toEqual(files);
+  });
+
+  it("blir nektet for en måned som ikke har åpnet, og rydder bort filene den rakk å laste opp", async () => {
+    await signIn(HERMAN);
+    const delivery = deliver(4, { files: [file(1000, "image/png")], text: TEXT, shared: false }, () => {}, withThumb, true);
+    await expect(delivery.done).rejects.toBeInstanceOf(DeliveryRefused);
+    expect(await stored("trialProofs/04")).toBeUndefined();
+    await emptied("trial/04");
+  });
+
+  it("AVBRYT etterlater verken dokumenter eller filer", async () => {
+    await signIn(HERMAN);
+    const input = { files: [file(1000, "image/png"), file(4 * 1024 * 1024, "video/mp4")], text: TEXT, shared: true };
+    const delivery = deliver(
+      1,
+      input,
+      (progress) => {
+        if (progress.sent > 1000) delivery.cancel();
+      },
+      withThumb,
+      true,
+    );
+    await expect(delivery.done).rejects.toBeInstanceOf(DeliveryCancelled);
+    await emptied("trial/01");
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    expect(await stored("trialProofContents/01")).toBeUndefined();
+  });
+
+  it("Papasan leverer måneden etterpå: hans bevis går foran, og prøven kan fortsatt slettes", async () => {
+    await signIn(HERMAN);
+    await deliver(1, { files: [file(1000, "image/png")], text: TEXT, shared: true }, () => {}, withThumb, true).done;
+    await signIn(PAPASAN);
+    await deliver(1, { files: [file(2000, "image/png")], text: "Papasans", shared: false }, () => {}, withThumb).done;
+    const his = await untouched();
+
+    await signIn(HERMAN);
+    expect((await asPapasan())[0].proof).toStrictEqual({ deliveredAt: expect.any(Date), shared: false, hidden: true });
+    await expect(loadProofContent(1)).resolves.toBeNull();
+    await removeTrial(1);
+    await emptied("trial/01");
+    expect(await untouched()).toEqual(his);
+  });
+
+  it("removeTrial: er det ikke noe der, går det bra", async () => {
+    await signIn(HERMAN);
+    await expect(removeTrial(1)).resolves.toBeUndefined();
+    /* Heller ikke for en måned Papasan har levert. Hans bevis står. */
+    const before = await untouched();
+    await expect(removeTrial(2)).resolves.toBeUndefined();
+    expect(await untouched()).toEqual(before);
+  });
+
+  it("removeTrial: stopper den halvveis, tar et nytt forsøk resten", async () => {
+    await signIn(HERMAN);
+    const input = { files: [file(1000, "image/png"), file(2000, "image/png", 2)], text: TEXT, shared: false };
+    await deliver(1, input, () => {}, withThumb, true).done;
+
+    /* Filene går bort, men nettet svikter idet dokumentene skal slettes. */
+    const real = globalThis.fetch;
+    const broken = vi.spyOn(globalThis, "fetch").mockImplementation(async (request, init) => {
+      const url = typeof request === "string" ? request : request instanceof URL ? request.href : request.url;
+      if (url.includes(":commit")) throw new TypeError("nettet er borte");
+      return real(request, init);
+    });
+    await expect(removeTrial(1)).rejects.toBeInstanceOf(NoContactError);
+    broken.mockRestore();
+    expect(await storedUnder(env, "trial/01")).toEqual([]);
+    expect(await stored("trialProofs/01")).toBeDefined();
+    expect(await stored("trialProofContents/01")).toBeDefined();
+
+    /* Filene finnes ikke lenger. Det er ingen feil. */
+    await removeTrial(1);
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    expect(await stored("trialProofContents/01")).toBeUndefined();
+    await deliver(1, input, () => {}, withThumb, true).done;
+    expect((await asPapasan())[0].proof?.trial).toBe(true);
   });
 });

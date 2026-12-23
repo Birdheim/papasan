@@ -16,5 +16,8 @@ export const firebaseConfig = {
    1. Slå på Storage i konsollen, i «production mode». «Test mode» står åpent for alle.
    2. npm run deploy:storage-rules, og svar ja når den spør om Storage får lese Firestore.
       Uten det ja-et nekter reglene alt.
-   3. Først da: true her, og i testen i src/firebase.test.ts. */
+   3. npm run deploy:rules. Reglene som ligger ute, er eldre enn firestore.rules her: de kjenner
+      ikke det lille bildet i et bevis (thumb) og ikke Hermans prøver, og ville sagt nei til alle
+      leveringer.
+   4. Først da: true her, og i testen i src/firebase.test.ts. */
 export const uploadsLive = false;

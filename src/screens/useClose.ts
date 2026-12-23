@@ -1,5 +1,5 @@
-import type { MouseEvent } from "react";
-import { useCallback, useEffect } from "react";
+import type { MouseEvent, PointerEvent } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useSlip } from "./useSlip";
 
@@ -12,23 +12,37 @@ import { useSlip } from "./useSlip";
 /** Det passet og radene sender med når de åpner backstage eller en billett. Radene står på
     plakaten og i arkivet bak passet, og sender det samme begge steder. */
 export const FROM_POSTER = { fromPoster: true } as const;
+/** Radene i arkivet: billetten ligger over Backstage, og Backstage kommer tilbake når den lukkes. */
+export const FROM_ARCHIVE = { fromPoster: true, fromArchive: true } as const;
 
-/** Papiret over plakaten, og veien ut av det: krysset, som fortsatt er en lenke til plakaten,
-    og Escape. busy er mens det ikke kan lukkes. */
+const says = (state: unknown, key: string) =>
+  typeof state === "object" && state !== null && (state as Record<string, unknown>)[key] === true;
+
+/** Traff trykket utenfor papiret? Krysset har sitt eget. */
+const isOutside = (target: EventTarget) => target instanceof Element && target.closest(".slip,.close") == null;
+
+/** Papiret over plakaten, og veiene ut av det: krysset, som fortsatt er en lenke til plakaten,
+    Escape, og et trykk utenfor papiret (outside settes på laget). busy er mens det ikke kan lukkes.
+    close kan ta med noe som skal skje når papiret er borte. stayDim: et annet papir kommer med en
+    gang, og plakaten er dempet hele tiden. */
 export function useClose(busy = false) {
   const navigate = useNavigate();
   const state: unknown = useLocation().state;
-  const { sheet, leave } = useSlip();
-  const fromPoster =
-    typeof state === "object" && state !== null && "fromPoster" in state && state.fromPoster === true;
+  const { sheet, leave, settled } = useSlip();
+  const fromPoster = says(state, "fromPoster");
+  const fromArchive = says(state, "fromArchive");
 
-  const close = useCallback(() => {
-    if (busy) return;
-    leave(() => {
-      if (fromPoster) navigate(-1);
-      else navigate("/", { replace: true });
-    });
-  }, [busy, fromPoster, leave, navigate]);
+  const close = useCallback(
+    (then?: () => void, stayDim = false) => {
+      if (busy) return;
+      leave(() => {
+        if (fromPoster) navigate(-1);
+        else navigate("/", { replace: true });
+        then?.();
+      }, fromArchive || stayDim);
+    },
+    [busy, fromPoster, fromArchive, leave, navigate],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -46,5 +60,22 @@ export function useClose(busy = false) {
     [close],
   );
 
-  return { sheet, onClick };
+  /* Trykket må både begynne og slutte utenfor: han kan merke tekst på papiret og slippe ved siden
+     av. Mens papiret er på vei opp, teller det ikke: da er det det andre trykket på raden. Skriver
+     han i et felt, er trykket ved siden av måten å få bort tastaturet på, og gjør bare det. */
+  const began = useRef(false);
+  const outside = {
+    onPointerDown: (event: PointerEvent) => {
+      const field = document.activeElement;
+      const writing = field instanceof HTMLTextAreaElement;
+      began.current = settled.current && isOutside(event.target) && !writing;
+      if (writing && isOutside(event.target)) field.blur();
+    },
+    onClick: (event: MouseEvent) => {
+      if (began.current && isOutside(event.target)) close();
+      began.current = false;
+    },
+  };
+
+  return { sheet, onClick, close, outside };
 }

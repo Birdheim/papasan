@@ -66,8 +66,21 @@ const FAMILY: Record<Exclude<FaceKey, "anton">, string> = {
    Aldri om bokstavene i et navn: da kunne adressen røpe det. */
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅÉÈÊÖÜÄabcdefghijklmnopqrstuvwxyzæøåéèêöüä0123456789 .-,'!?&()/";
 
-/** Adressen skriften hentes fra, eller null for husskriften. */
-export function faceSheet(key: FaceKey): string | null {
-  if (key === "anton") return null;
-  return `https://fonts.googleapis.com/css2?family=${FAMILY[key]}&text=${encodeURIComponent(ALPHABET)}&display=swap`;
+type Hired = Exclude<FaceKey, "anton">;
+
+export const isHired = (key: FaceKey): key is Hired => key !== "anton";
+
+/** Skriftene månedene står i når ingenting annet er sagt, uten husskriften. */
+export const MONTH_FACES: readonly Hired[] = [...new Set(BY_MONTH)].filter(isHired);
+
+/** Adressen skriftene hentes fra, alle i ett. */
+export function faceSheet(keys: readonly Hired[]): string {
+  const families = keys.map((key) => `family=${FAMILY[key]}`).join("&");
+  return `https://fonts.googleapis.com/css2?${families}&text=${encodeURIComponent(ALPHABET)}&display=swap`;
+}
+
+/** Skriften slik nettleseren spørres om den: vekt, størrelse og navn. */
+export function faceFont(key: Hired): string {
+  const [name, weight = "400"] = FAMILY[key].split(":wght@");
+  return `${weight} 20px "${name.replaceAll("+", " ")}"`;
 }

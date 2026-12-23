@@ -2,30 +2,32 @@
    det», og gjestelista den får se som ikke står på den. Lagt over med src/screens/useSlip.ts. */
 
 html[data-ticket] body{overflow:hidden}
+/* Feltene over og under siden får fargen på den dempede veggen. */
+html,body{transition:background-color .22s linear}
+html[data-ticket="open"],html[data-ticket="open"] body{background-color:#28251F}
 .sheet{
   position:fixed;inset:0;z-index:20;
   overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
 }
-/* Plakaten under dempes. Øverst, der måneden og krysset står, er det tett svart. */
-.sheet-dim{position:fixed;inset:0;background:linear-gradient(to bottom,var(--black) 60px,rgba(13,12,11,.9) 150px)}
-.sheet-body{position:relative;min-height:100%;padding:0 var(--edge) 28px}
+/* Plakaten under dempes, men synes. Et trykk på den lukker papiret. */
+.sheet-dim{position:fixed;inset:0;background:rgba(13,12,11,.76)}
+.sheet-body{position:relative;display:flex;flex-direction:column;min-height:100%;padding:0 var(--edge) 28px}
 .sheet-body--first{padding-top:20px}
 .sheet-top,.slip{width:100%;max-width:27.5rem;margin-left:auto;margin-right:auto}
-/* Måneden og krysset blir stående mens et langt papir ruller under dem. */
+.sheet-body > .slip{margin-top:auto;margin-bottom:auto}
+/* Krysset blir stående mens et langt papir ruller under det. */
 .sheet-top{
   position:sticky;top:0;z-index:3;
-  display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:66px;padding-top:6px;
-  background:var(--black);
+  /* ikke bredere enn krysset: Safari farger feltet øverst etter det som ligger festet langs kanten */
+  width:fit-content;margin-right:0;padding:9px 0;
+  pointer-events:none;
 }
-.sheet-heading{
-  margin:0;
-  font-family:var(--font-display);font-weight:400;font-size:27px;line-height:1;letter-spacing:.01em;text-transform:uppercase;
-}
-.sheet-heading:focus{outline:none}
 .close{
   display:flex;align-items:center;justify-content:center;
-  width:48px;height:48px;margin-right:-12px;padding:0;border:0;background:none;color:inherit;
-  font-family:var(--font-body);font-size:36px;line-height:1;font-weight:500;cursor:pointer;
+  width:48px;height:48px;margin-right:-10px;padding:0 0 3px;border:0;border-radius:50%;
+  background:var(--black);color:var(--paper);
+  font-family:var(--font-body);font-size:34px;line-height:1;font-weight:500;cursor:pointer;
+  pointer-events:auto;
 }
 .close[aria-disabled="true"]{color:var(--line);cursor:default}
 
@@ -36,43 +38,92 @@ html[data-ticket] body{overflow:hidden}
   --ground:var(--paper);--ink:var(--black);--quiet:var(--line);--rule:var(--muted);--focus:var(--black);
 }
 .slip:focus{outline:none}
-.slip::after{
-  content:"";position:absolute;inset:0;pointer-events:none;opacity:.16;
+.slip::after,.ticket-main::after,.ticket-stub::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:.16;
   background:url(../assets/print/grain.png) 0 0 / 160px 160px;
 }
 .slip .button{background:var(--black);color:var(--paper)}
+/* Et ark som er revet av en blokk: «slik virker det» og gjestelista. Kanten er laget som plakatens. */
+.torn{isolation:isolate;background:none}
+.torn::before{
+  border-image-source:url(../assets/print/torn-paper.webp);
+  --fill:linear-gradient(var(--paper) 0 0);
+}
 
 /* ---------- Billetten ---------- */
 
+/* Billetten er i to deler: utfordringen, og talongen. Mellom dem er det et hakk i hver side og en
+   perforering. Øverst og nederst er den revet av rullen, så kanten er tagget av hullene. Alt er skåret ut
+   med mask, så det er plakaten bak som synes i hakkene. */
 .ticket{
-  display:flex;flex-direction:column;
   --tw:calc(min(100vw,30rem) - 2 * var(--edge) - 40px);
+  --notch:12px;
+  background:none;
 }
-/* --line og --word er bredden av tittelen og av det lengste ordet, i em (TicketSheet.tsx). */
+.ticket::after{content:none}
+.ticket-main,.ticket-stub{position:relative;background:var(--paper)}
+.ticket-main{
+  padding-bottom:28px;
+  mask:
+    radial-gradient(circle var(--notch) at 0 100%,#0000 96%,#000),
+    radial-gradient(circle var(--notch) at 100% 100%,#0000 96%,#000),
+    radial-gradient(circle 3.6px at 50% 0,#0000 92%,#000) 0 0 / 11px 100% round no-repeat;
+  mask-composite:intersect;
+}
+.ticket-stub{
+  padding-bottom:4px;
+  mask:
+    radial-gradient(circle var(--notch) at 0 0,#0000 96%,#000),
+    radial-gradient(circle var(--notch) at 100% 0,#0000 96%,#000),
+    radial-gradient(circle 3.6px at 50% 100%,#0000 92%,#000) 0 0 / 11px 100% round no-repeat;
+  mask-composite:intersect;
+}
+.ticket-stub::before{
+  content:"";position:absolute;top:0;left:18px;right:18px;height:2px;
+  background:repeating-linear-gradient(to right,var(--black) 0 6px,#0000 6px 12px);
+}
+/* Det røde båndet. Trykket er slitt, så papiret synes gjennom. */
+.ticket-band{
+  position:relative;z-index:0;margin:0;padding:17px 20px 12px;
+  font-family:var(--font-display);font-weight:400;font-size:calc(var(--tw) / 9.5);line-height:1;white-space:nowrap;
+}
+.ticket-band::before{
+  content:"";position:absolute;inset:0;z-index:-1;background:var(--red);
+  mask:url(../assets/print/ink.png) 0 0 / 160px 160px,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+}
+/* Måneden, så bred som billetten. Det røde er trykket litt ved siden av det svarte. */
+.ticket-month{
+  margin:18px 20px 0;
+  font-family:var(--font-display);font-weight:400;text-transform:uppercase;white-space:nowrap;
+  font-size:min(7.5rem,calc(var(--tw) / var(--em)));line-height:.9;
+  text-shadow:.045em .03em 0 var(--red);
+}
+/* Navnet, i månedens egen skrift, som på plakaten. --em er bredden av den bredeste linja
+   (TicketSheet.tsx). Linjene er skåret til bokstavene, som på plakaten (.row-line). */
 .ticket-title{
-  margin:0;padding:18px 20px 0;
-  font-family:var(--font-display);font-weight:400;text-transform:uppercase;
-  font-size:min(7.5rem,max(calc(var(--tw) / var(--line)),min(4rem,calc(var(--tw) / var(--word)))));
-  line-height:1.04;letter-spacing:0;overflow-wrap:normal;
-  /* det røde ligger to piksler ved siden av det svarte */
-  text-shadow:2px 1px 0 var(--red);
+  margin:0;padding:20px 20px 0;
+  font-family:var(--face),var(--reserve);font-weight:var(--wght,400);text-transform:var(--case,uppercase);
+  font-size:min(calc(46px / var(--cap)),calc(var(--tw) / var(--em)));
+  line-height:1;letter-spacing:0;white-space:nowrap;
 }
+.ticket-title .row-line + .row-line{margin-top:calc((var(--cap) * .3 - var(--lift)) * 1em)}
 .ticket-title:focus,.ticket-locked:focus{outline:none}
 .ticket-text{
-  margin:0;padding:14px 20px 0;
+  margin:0;padding:18px 20px 0;
   font-family:var(--font-body);font-weight:500;font-size:21px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;
 }
-.ticket-deadline,.ticket-locked{
-  margin:0;padding:26px 20px 24px;
+.ticket-line,.ticket-locked,.ticket-done{
+  margin:0;
   font-family:var(--font-display);font-weight:400;font-size:26px;line-height:1;letter-spacing:.02em;
 }
-.ticket-deadline{text-transform:uppercase}
-/* Uten fristlinje er det teksten som holder avstanden ned til talongen, eller til kanten av papiret. */
-.ticket-text:not(:has(+ .ticket-deadline)){padding-bottom:24px}
+/* Talongen: nummeret, og fristen. */
+.ticket-line{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;padding:25px 20px 20px;font-size:22px;text-transform:uppercase}
+.ticket-locked{padding:22px 20px 0}
 /* Ikke åpnet: navnet er teipet over, og linja sier når teipen tas av. */
 .ticket-locked{color:var(--line)}
 .ticket-locked span{color:var(--black);text-transform:uppercase;white-space:nowrap}
-.ticket .row-bar{width:72%;margin:24px 20px 0;--tape:17px;--a:3px;--b:9px;--c:0px;--d:2px;--e:6px;--f:0px;--r1:-.5deg;--r2:.4deg;--r3:-.3deg}
+.ticket .row-bar{width:72%;margin:22px 20px 0;--tape:17px;--a:3px;--b:9px;--c:0px;--d:2px;--e:6px;--f:0px;--r1:-.5deg;--r2:.4deg;--r3:-.3deg}
 
 /* Stempelet: et ord i en ramme, rødt, skjevt og med ru blekk. */
 .stamp{
@@ -86,8 +137,7 @@ html[data-ticket] body{overflow:hidden}
   mask-composite:exclude;
 }
 .ticket-done{
-  display:flex;align-items:center;gap:18px;margin:0;padding:4px 20px 26px;
-  font-family:var(--font-display);font-size:26px;line-height:1;letter-spacing:.02em;text-transform:uppercase;
+  display:flex;align-items:center;gap:18px;padding:2px 20px 26px;text-transform:uppercase;
 }
 
 /* ---------- Slik virker det ---------- */
@@ -117,15 +167,26 @@ html[data-ticket] body{overflow:hidden}
 
 /* ---------- Backstage: baksiden av passet ---------- */
 
-/* Hullet til snora, som på forsiden. */
-.pass-back{padding-bottom:26px}
+/* Et laminert kort: runde hjørner, og hullet til snora, som på forsiden. */
+.pass-back{padding-bottom:28px;border-radius:20px}
 .pass-back::before{
   content:"";display:block;
   width:84px;height:24px;margin:0 auto;border-radius:12px;
   position:relative;top:28px;
   background:var(--black);
 }
-.pass-back .steps{padding-top:52px}
+.pass-heading{
+  margin:0;padding:50px 20px 0;
+  font-family:var(--font-display);font-weight:400;font-size:44px;line-height:1;
+}
+.pass-heading:focus{outline:none}
+/* Hvem passet tilhører, og veien ut. */
+.holder{margin:32px 20px 0;padding-top:24px;border-top:1px solid var(--rule)}
+.holder p{margin:0}
+.holder-line{font-family:var(--font-body);font-weight:500;font-size:17px;line-height:1.4;overflow-wrap:anywhere}
+.holder-name{padding:4px 0 5px;font-family:var(--font-display);font-size:44px;line-height:1}
+.holder .button{margin-top:18px}
+.holder .button + .button{margin-top:12px}
 
 /* Arkivet: de spilte radene fra plakaten, én på hver linje, på papir. */
 .archive.rows{

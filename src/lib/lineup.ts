@@ -21,6 +21,8 @@ const WORD_MAX = 17;
 const LINE = 15.5;
 /** Ett navn alene på linja. */
 const FULL = 16.5;
+/** Navnet på billetten, på én linje. */
+const TICKET_FULL = 12;
 /** Den smaleste cella: måned, stempel og bilde skal ha plass. */
 const CELL = 7.7;
 /** Det høyeste et spilt navn blir. */
@@ -142,6 +144,12 @@ export function layOut(names: readonly { ratio: number; open: boolean }[]): Size
     sizes.push({ s: Math.min(name.open ? OPEN_MAX : PLAYED_MAX, FULL / name.ratio), alone: true });
   }
   return sizes;
+}
+
+/** Navnet på billetten: én linje når bokstavene blir høye nok, ellers to. */
+export function fitTicket(title: string, face: FaceKey): Fit {
+  const whole = { face, lines: [title], em: em(title, face) };
+  return whole.em / FACES[face].cap <= TICKET_FULL ? whole : (broken(title, face) ?? whole);
 }
 
 /** Det raden trenger for å sette navnet. */

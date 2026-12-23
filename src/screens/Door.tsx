@@ -6,12 +6,12 @@ type Props = {
   inApp: boolean;
   /** Innloggingsvinduet ble lukket eller stoppet. */
   interrupted: boolean;
-  /** Siden finner ut hvem som er der. Da er knappen og linja borte, og veggen står, uten ord. */
+  /** Siden finner ut hvem som er der. Da er knappen borte, og veggen står, uten ord. */
   away: boolean;
   onSignIn: () => void;
 };
 
-/** Døra: veggen på avstand, én knapp og linja under. */
+/** Døra: veggen på avstand, og én knapp. */
 export default function Door({ inApp, interrupted, away, onSignIn }: Props) {
   return (
     <Foot id="door-foot" away={away}>
@@ -20,7 +20,6 @@ export default function Door({ inApp, interrupted, away, onSignIn }: Props) {
         {interrupted && "Innloggingen ble avbrutt. Prøv igjen."}
       </p>
       <SignInButton onClick={onSignIn} />
-      <p className="door-line">Står du ikke på lista, kommer du ikke inn.</p>
     </Foot>
   );
 }

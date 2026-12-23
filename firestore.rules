@@ -3,7 +3,9 @@ rules_version = '2';
 // Hvem som får lese og skrive hva. Fire personer slipper inn.
 // Utfordringene legges inn med scripts/seed.mjs, og gjestelista for hånd i konsollen.
 // Fra siden skrives bare tre ting: Papasan leverer et bevis, Papasan deler det, og Herman
-// stempler det. Ingen sletter noe.
+// stempler det. Ingen sletter noe av dette.
+// I tillegg kan Herman prøve en levering selv. Prøvebevisene ligger i trialProofs og
+// trialProofContents, som bare han slipper til i, og der kan han også slette.
 //
 // Oppslag i andre dokumenter (get, exists, existsAfter) er det høyst ti av for hver
 // forespørsel. Tallet står ved hver regel. Gjestelista regnes som to, ett for exists og
@@ -61,6 +63,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/proofContents/$(month);
     }
 
+    // Hermans prøvebevis: det samme som de to over, i samlinger for seg.
+    function trialProofPath(month) {
+      return /databases/$(database)/documents/trialProofs/$(month);
+    }
+
+    function trialContentPath(month) {
+      return /databases/$(database)/documents/trialProofContents/$(month);
+    }
+
     // Beviset for måneden finnes og er delt. Finnes det ikke, feiler oppslaget, og det er nei.
     function isShared(month) {
       return get(proofPath(month)).data.shared == true;
@@ -69,6 +80,47 @@ service cloud.firestore {
     // Dokumentet som skrives har akkurat disse feltene, verken flere eller færre.
     function hasExactly(fields) {
       return request.resource.data.keys().hasOnly(fields) && request.resource.data.keys().hasAll(fields);
+    }
+
+    // De tre neste er kravene til å levere og dele et bevis. De er de samme for Papasan og for
+    // Hermans prøvebevis, så en prøve som går, viser at en ekte levering også går. Hvem som får
+    // gjøre det, og hvor, står i reglene som bruker dem.
+
+    // Leveringen: én av de tolv månedene, som har åpnet, med serverens tidspunkt.
+    // Det er ingen frist: det går an å levere etter at måneden er over. Finnes ikke måneden,
+    // eller er opensAt ikke et tidspunkt, feiler sammenligningen, og det er nei.
+    // Oppslag: 1 (måneden).
+    function isDelivery(month) {
+      return month.matches('^(0[1-9]|1[0-2])$')
+        && request.time >= get(monthPath(month)).data.opensAt
+        && hasExactly(['deliveredAt', 'shared'])
+        && request.resource.data.deliveredAt == request.time
+        && request.resource.data.shared is bool;
+    }
+
+    // Innholdet: tekst, filer og det lille bildet (thumb).
+    // thumb er tom, eller en data-URL med JPEG i base64 på høyst 30 000 tegn, og ingenting
+    // annet: ikke en adresse, og ikke noe annet enn et bilde. Mønsteret er det samme som i
+    // src/lib/thumb.ts. Det gir ingen oppslag.
+    function isContent() {
+      return hasExactly(['text', 'files', 'thumb'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 2000
+        && request.resource.data.files is list
+        && request.resource.data.files.size() >= 1
+        && request.resource.data.files.size() <= 20
+        && request.resource.data.thumb is string
+        && request.resource.data.thumb.size() <= 30000
+        && (request.resource.data.thumb == ''
+          || request.resource.data.thumb.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$'));
+    }
+
+    // Delingen av et bevis som var «bare jeg». Det kan ikke tas tilbake, og ingenting annet
+    // ved beviset kan endres. Det gir ingen oppslag.
+    function isSharing() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared'])
+        && resource.data.shared == false
+        && request.resource.data.shared == true;
     }
 
     // Gjestelista. Hver får bare slå opp seg selv.
@@ -92,24 +144,12 @@ service cloud.firestore {
       allow read: if knownGuest();
 
       // Papasan leverer, én gang for hver måned, og bare for en måned som har åpnet.
-      // Det er ingen frist: han får levere etter at måneden er over. Finnes ikke måneden,
-      // eller er opensAt ikke et tidspunkt, feiler sammenligningen, og det er nei.
       // Innholdet (proofContents) må skrives i samme omgang, så ingen kan levere et tomt bevis.
       // Oppslag: 4 (gjestelista 2, måneden 1, innholdet 1).
-      allow create: if hasRole('papasan')
-        && month.matches('^(0[1-9]|1[0-2])$')
-        && request.time >= get(monthPath(month)).data.opensAt
-        && hasExactly(['deliveredAt', 'shared'])
-        && request.resource.data.deliveredAt == request.time
-        && request.resource.data.shared is bool
-        && existsAfter(contentPath(month));
+      allow create: if hasRole('papasan') && isDelivery(month) && existsAfter(contentPath(month));
 
-      // Papasan deler et bevis som var «bare jeg». Det kan ikke tas tilbake, og ingenting
-      // annet ved beviset kan endres. Oppslag: 2.
-      allow update: if hasRole('papasan')
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared'])
-        && resource.data.shared == false
-        && request.resource.data.shared == true;
+      // Papasan deler et bevis som var «bare jeg». Oppslag: 2.
+      allow update: if hasRole('papasan') && isSharing();
     }
 
     // Selve beviset: teksten, lista over filer og det lille bildet til plakaten (thumb).
@@ -123,24 +163,12 @@ service cloud.firestore {
 
       // Skrives bare i samme omgang som den første leveringen: beviset finnes ikke før, og
       // finnes etter. Regelen for proofs har da allerede sjekket måneden og at den har åpnet.
-      // thumb er tom, eller en data-URL med JPEG i base64 på høyst 30 000 tegn, og ingenting
-      // annet: ikke en adresse, og ikke noe annet enn et bilde. Mønsteret er det samme som i
-      // src/lib/thumb.ts. Det gir ingen oppslag.
       // Oppslag: 4 (gjestelista 2, beviset før 1, beviset etter 1).
       // Sammen med proofs er det 8 i én omgang, der grensen er 20.
       allow create: if hasRole('papasan')
         && !exists(proofPath(month))
         && existsAfter(proofPath(month))
-        && hasExactly(['text', 'files', 'thumb'])
-        && request.resource.data.text is string
-        && request.resource.data.text.size() <= 2000
-        && request.resource.data.files is list
-        && request.resource.data.files.size() >= 1
-        && request.resource.data.files.size() <= 20
-        && request.resource.data.thumb is string
-        && request.resource.data.thumb.size() <= 30000
-        && (request.resource.data.thumb == ''
-          || request.resource.data.thumb.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$'));
+        && isContent();
     }
 
     // Hermans stempel og kommentar. Alle fire får lese dem. Det finnes bare stempel på delte
@@ -159,6 +187,34 @@ service cloud.firestore {
         && request.resource.data.stampedAt == request.time;
     }
 
-    // Alt annet er stengt, også all sletting.
+    // Hermans prøvebevis: han leverer og deler selv, for å se at det virker. Bare han får lese,
+    // skrive og slette her. Kravene er de samme som til Papasans bevis, også at måneden har
+    // åpnet. Å slette går alltid, også når det ikke er noe der, så en sletting som stoppet
+    // halvveis, kan gjøres om igjen.
+    match /trialProofs/{month} {
+      // Oppslag: 2.
+      allow read, delete: if hasRole('herman');
+
+      // Oppslag: 4 (gjestelista 2, måneden 1, innholdet 1).
+      allow create: if hasRole('herman') && isDelivery(month) && existsAfter(trialContentPath(month));
+
+      // Oppslag: 2.
+      allow update: if hasRole('herman') && isSharing();
+    }
+
+    // Innholdet i prøvebeviset. Heller ikke her kan hele samlingen leses i ett.
+    match /trialProofContents/{month} {
+      // Oppslag: 2.
+      allow get, delete: if hasRole('herman');
+
+      // Oppslag: 4 (gjestelista 2, beviset før 1, beviset etter 1).
+      // Sammen med trialProofs er det 8 i én omgang, der grensen er 20.
+      allow create: if hasRole('herman')
+        && !exists(trialProofPath(month))
+        && existsAfter(trialProofPath(month))
+        && isContent();
+    }
+
+    // Alt annet er stengt, også all annen sletting.
   }
 }

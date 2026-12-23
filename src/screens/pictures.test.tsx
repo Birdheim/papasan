@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nameSetting } from "../lib/lineup";
 import { createProofCache, type ProofCache } from "../lib/proof-cache";
+import { SessionContext } from "../session/context";
 import { TourContext } from "../tour/context";
 import type { ProofContent, Role, TourMonth } from "../types";
 import Backstage from "./Backstage";
@@ -59,10 +60,30 @@ async function cacheWith(read: number[]): Promise<ProofCache> {
 
 /** Skjermen som HTML, for denne gjesten, med det lageret har. */
 function drawn(screen: "poster" | "backstage", role: Role, contents: ProofCache, months = tour()): string {
-  const value = { tour: { status: "ready" as const, months }, months, role, reload: () => {}, contents };
+  const value = {
+    tour: { status: "ready" as const, months },
+    months,
+    role,
+    me: role,
+    trial: false,
+    setTrial: () => {},
+    reload: () => {},
+    contents,
+  };
+  const session = {
+    session: { status: "guest" as const, role, email: "gjest@example.com" },
+    interrupted: false,
+    signIn: () => {},
+    retry: () => {},
+    signOut: () => {},
+  };
   return renderToStaticMarkup(
     <MemoryRouter>
-      <TourContext.Provider value={value}>{screen === "poster" ? <Poster months={months} /> : <Backstage />}</TourContext.Provider>
+      <SessionContext.Provider value={session}>
+        <TourContext.Provider value={value}>
+          {screen === "poster" ? <Poster months={months} /> : <Backstage />}
+        </TourContext.Provider>
+      </SessionContext.Provider>
     </MemoryRouter>,
   );
 }
@@ -178,5 +199,22 @@ describe("arkivet bak passet", () => {
     const html = drawn("backstage", "papasan", await cacheWith([1, 2]));
     expect(html).not.toContain("row-picture");
     expect(html).not.toContain("arkiv-");
+  });
+});
+
+describe("passet", () => {
+  it("sier hvem som er logget inn, og har LOGG UT", async () => {
+    for (const role of ["papasan", "herman", "mor", "minstemann"] as const) {
+      const html = drawn("backstage", role, await cacheWith([]));
+      expect(html, role).toContain(`<p class="holder-name">${role.toUpperCase()}</p>`);
+      expect(html, role).toContain("gjest@example.com");
+      expect(html, role).toContain("LOGG UT");
+    }
+  });
+
+  it("bare Herman kan se siden som Papasan", async () => {
+    for (const role of ["papasan", "herman", "mor", "minstemann"] as const) {
+      expect(drawn("backstage", role, await cacheWith([])).includes("SE SOM PAPASAN"), role).toBe(role === "herman");
+    }
   });
 });

@@ -7,6 +7,8 @@ import type { TourMonth } from "../types";
 import { LOW, pose, walkFrames, type Pose } from "./pose";
 import { calm, markArrived, markTapeOff, tapeIsOff } from "./seen";
 import { layTape, type Slab } from "./tape";
+import { MONTH_FACES } from "../lib/faces";
+import { loadFaces } from "./faces";
 import { WALL_WIDTH, createWall, wallView, type Wall } from "./wall";
 
 /** far: veggen på avstand, som fra døra. walking: på vei bort. near: foran plakaten. */
@@ -21,22 +23,44 @@ type Props = {
   go: boolean;
   /** Noe ligger over plakaten: forklaringen, en billett eller Backstage. */
   covered: boolean;
+  /** Teipen tas av hver gang, også når den er tatt av før: Herman ser det Papasan ser første gang. */
+  replay: boolean;
 };
 
-/* Gangen, og hvor lenge veggen står stille før den. */
+/* Gangen, og hvor lenge veggen står stille før den. Googles vindu bruker litt tid på å gli bort. */
 const WALK_MS = 1700;
-const BEAT_MS = 300;
+const BEAT_MS = 700;
 /* Et trykk så kort etter at gangen begynte, avslutter den ikke: det er dobbelttrykket på knappen. */
 const GUARD_MS = 400;
 /* Teipen ligger så lenge etter at han er framme. */
 const TAPE_HOLD_MS = 300;
 /* Veggen får så lang tid på seg. Kommer den ikke, står plakaten der uten gang. */
 const WALL_MS = 1500;
+/* Navnene kommer på arket: det nye arket tones inn over det gamle. */
+const NAMES_MS = 320;
+/* Fra plakaten og tilbake til veggen på avstand (LOGG UT, og når Herman bytter side). */
+const CUT_MS = 420;
 
 const later = (job: () => void) => {
   if ("requestIdleCallback" in window) window.requestIdleCallback(job, { timeout: 600 });
   else setTimeout(job, 200);
 };
+
+/** Kalles når siden er synlig: med en gang, eller når han kommer tilbake til fanen. */
+function whenVisible(job: () => void): () => void {
+  if (document.visibilityState === "visible") {
+    job();
+    return () => {};
+  }
+  const onChange = () => {
+    if (document.visibilityState !== "visible") return;
+    off();
+    job();
+  };
+  const off = () => document.removeEventListener("visibilitychange", onChange);
+  document.addEventListener("visibilitychange", onChange);
+  return off;
+}
 
 /** Trykket som avslutter gangen, gjør ingenting annet. Klikket etter det blir borte, så det ikke
     åpner det som nå ligger under fingeren. */
@@ -59,7 +83,7 @@ function swallowClick() {
 
 /** Veggen og arket på den. De står der hele tiden, fra døra til plakaten, så det er det samme
     arket han ser på avstand og går bort til. */
-export default function Stage({ phase, onPhase, months, go, covered }: Props) {
+export default function Stage({ phase, onPhase, months, go, covered, replay }: Props) {
   const { role } = useTour();
   const probe = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -69,12 +93,14 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
 
   const wall = useRef<Wall | null>(null);
   const wallReady = useRef<Promise<boolean>>(Promise.resolve(false));
-  const stand = useRef<Pose>({ scale: 1, y: 0, fade: 127, shrink: 1 });
+  const stand = useRef<Pose>({ scale: 1, y: 0, shrink: 1 });
   /* Arket med teipede navn, og døra med knappen. Avstanden regnes ut fra dem, og endres ikke når
      navnene kommer på arket eller døra har noe annet å si. */
   const doorSheet = useRef(0);
   const doorFoot = useRef(146);
   const slab = useRef<Slab | null>(null);
+  /* Arket slik det var før navnene kom. */
+  const before = useRef<HTMLElement | null>(null);
   /* Han avsluttet gangen selv. Da venter ikke teipen. */
   const hurried = useRef(false);
   /* Hvor han sto sist. */
@@ -100,7 +126,6 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
     });
     stand.current = next;
     const { style } = document.documentElement;
-    style.setProperty("--fade-h", `${next.fade.toFixed(0)}px`);
     style.setProperty("--door-s", next.scale.toFixed(4));
     style.setProperty("--door-y", `${next.y.toFixed(1)}px`);
     style.setProperty("--door-k", next.shrink.toFixed(4));
@@ -114,16 +139,15 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
     document.documentElement.classList.toggle("fits", fits);
   }, []);
 
-  /* Veggen på skjermen akkurat nå, eller alt det siden kan vise herfra. */
+  /* Veggen på skjermen akkurat nå, eller hele. */
   const loadWall = useCallback((all: boolean) => {
+    if (all) return wall.current!.load(-Infinity, Infinity, false);
     const top = topPad();
     const { scale, y } = stand.current;
     const far = document.documentElement.dataset.screen === "door";
-    const from = far ? (-y - top) / scale : (all ? 0 : window.scrollY) - top;
-    const to = far
-      ? (window.innerHeight - y - top) / scale
-      : (all ? Math.max(stage.current!.offsetHeight, window.innerHeight) : window.scrollY + window.innerHeight) - top;
-    return wall.current!.load(from, to, !all);
+    const from = far ? (-y - top) / scale : window.scrollY - top;
+    const to = far ? (window.innerHeight - y - top) / scale : window.scrollY + window.innerHeight - top;
+    return wall.current!.load(from, to, true);
   }, []);
 
   useLayoutEffect(() => {
@@ -131,7 +155,13 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
     dataset.screen = phase === "far" ? "door" : "poster";
     if (phase === "walking") dataset.walking = "1";
     else delete dataset.walking;
-    if (phase === "far") setPose(!rowsIn);
+    if (phase === "far") {
+      setPose(!rowsIn);
+      /* Ligger det noe over, er plakaten alt dempet, og da trengs det ikke. */
+      if (stood.current !== "far" && !covered && !calm()) {
+        stage.current!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CUT_MS, easing: "ease-out" });
+      }
+    }
     if (phase === "near") {
       fit();
       if (wall.current) later(() => void loadWall(true));
@@ -143,7 +173,34 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, setPose, fit, loadWall]);
 
+  /* Navnene kommer på arket. Det gamle arket blir liggende under mens det nye tones inn, så verken
+     navnene eller kanten av arket hopper, selv om det nye er lengre eller kortere. */
   useLayoutEffect(() => {
+    const now = sheet.current!;
+    if (!rowsIn) {
+      before.current = now.cloneNode(true) as HTMLElement;
+      return;
+    }
+    const old = before.current;
+    if (!old || calm()) return;
+    old.removeAttribute("tabindex");
+    old.setAttribute("aria-hidden", "true");
+    old.classList.add("poster--before");
+    now.before(old);
+    const motions = [
+      now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: NAMES_MS, easing: "ease-out" }),
+      old.animate([{ opacity: 1 }, { opacity: 0 }], { delay: NAMES_MS, duration: 140, fill: "both" }),
+    ];
+    const timer = setTimeout(() => old.remove(), NAMES_MS + 160);
+    return () => {
+      clearTimeout(timer);
+      for (const motion of motions) motion.cancel();
+      old.remove();
+    };
+  }, [rowsIn]);
+
+  useLayoutEffect(() => {
+    loadFaces(MONTH_FACES);
     const mine = createWall(box.current!);
     wall.current = mine;
     wallReady.current = loadWall(false);
@@ -157,28 +214,32 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
   /* Navnene er på arket. Er det en ny måned, får den røde teipen sin i det samme bildet, så
      navnet aldri står bart før teipen tas av. */
   useLayoutEffect(() => {
-    if (current == null || tapeIsOff(current) || calm()) return;
+    if (current == null || (!replay && tapeIsOff(current)) || calm()) return;
     slab.current = layTape(sheet.current!);
     return () => {
       slab.current?.remove();
       slab.current = null;
     };
-  }, [current]);
+  }, [current, replay]);
 
   /* Teipen tas av når han står foran plakaten og ingenting ligger over den. Åpner han noe mens
      den dras av, er den ferdig. */
   useEffect(() => {
     const mine = slab.current;
     if (phase !== "near" || covered || current == null || !mine) return;
-    mine.pull(hurried.current ? 0 : TAPE_HOLD_MS, () => {
-      if (slab.current === mine) slab.current = null;
+    /* Er han i en annen fane, venter teipen til han er tilbake. Den tas av bare én gang. */
+    const off = whenVisible(() => {
+      mine.pull(hurried.current ? 0 : TAPE_HOLD_MS, () => {
+        if (slab.current === mine) slab.current = null;
+      });
+      if (!replay) markTapeOff(current);
     });
-    markTapeOff(current);
     return () => {
+      off();
       mine.remove();
       if (slab.current === mine) slab.current = null;
     };
-  }, [phase, covered, current]);
+  }, [phase, covered, current, replay]);
 
   /* Alt er klart: veggen står stille et øyeblikk, og så går han bort til plakaten. Uten gang ved
      lite bevegelse, i et lavt vindu og når veggen ikke er der. */
@@ -192,9 +253,13 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
       hurried.current = false;
       onPhase(calm() || !there || window.innerHeight < LOW ? "near" : "walking");
     };
-    const timer = setTimeout(() => void start(), calm() ? 0 : BEAT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = whenVisible(() => {
+      timer = setTimeout(() => void start(), calm() ? 0 : BEAT_MS);
+    });
     return () => {
       dropped = true;
+      off();
       clearTimeout(timer);
     };
   }, [phase, go, onPhase]);
@@ -221,8 +286,18 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
       () => land(false),
       () => {},
     );
-    /* I en fane ingen ser på, kommer det ingen bilder. Da er det klokka som avslutter. */
-    const clock = setTimeout(() => land(false), WALK_MS + 200);
+    /* Klokka går fra det første bildet er tegnet. Går han fra fanen, er han framme når han kommer tilbake. */
+    let clock: ReturnType<typeof setTimeout> | undefined;
+    motion.ready.then(
+      () => {
+        if (motion.playState !== "idle") clock = setTimeout(() => land(false), WALK_MS + 200);
+      },
+      () => {},
+    );
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") land(false);
+    };
+    document.addEventListener("visibilitychange", onHidden);
     /* Et trykk, en tast eller et rull avslutter gangen med en gang. */
     const hurry = (event: Event) => {
       if (performance.now() - began < GUARD_MS) return;
@@ -237,6 +312,7 @@ export default function Stage({ phase, onPhase, months, go, covered }: Props) {
     window.addEventListener("resize", turned);
     return () => {
       clearTimeout(clock);
+      document.removeEventListener("visibilitychange", onHidden);
       for (const name of events) window.removeEventListener(name, hurry, { capture: true });
       window.removeEventListener("resize", turned);
       motion.cancel();

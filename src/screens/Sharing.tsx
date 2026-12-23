@@ -13,7 +13,7 @@ type Props = {
 /** Papasans egen linje om hvem som ser beviset. Er det bare ham, kan han dele det herfra.
     Det kan ikke gjøres om, og det spørres ikke en gang til: skjemaet sa fra da han valgte. */
 export default function Sharing({ n, shared, arrived }: Props) {
-  const { reload } = useTour();
+  const { trial, reload } = useTour();
   const [step, setStep] = useState<"idle" | "busy" | "failed">("idle");
   const alertId = useId();
   const line = useRef<HTMLParagraphElement>(null);
@@ -41,7 +41,7 @@ export default function Sharing({ n, shared, arrived }: Props) {
     setStep("busy");
     /* Etter et ja fra serveren står knappen stille til turnéen er hentet på nytt. Da sier
        billetten DELT MED FAMMEN, og knappen er borte. */
-    shareProof(n).then(reload, () => setStep("failed"));
+    shareProof(n, trial).then(reload, () => setStep("failed"));
   };
 
   return (

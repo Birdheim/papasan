@@ -21,6 +21,9 @@
   --stamp-red:#C22F1A;
   --muted:#A8A39A;
   --line:#55514A;
+  /* murpussen: fargen veggen har i snitt. Siden selv har den, så feltene Safari legger over og under
+     siden, går i ett med veggen. */
+  --plaster:#7C7564;
 
   --reserve:"Anton reserve 1","Anton reserve 2","Anton reserve 3","Anton reserve 4",sans-serif;
 
@@ -44,10 +47,10 @@
 }
 
 *{box-sizing:border-box}
-html{background:var(--black);-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html{background:var(--plaster);-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{
   margin:0;
-  background:var(--black);color:var(--paper);
+  background:var(--plaster);color:var(--paper);
   font-family:Anton,var(--reserve);font-size:16px;line-height:1;
   -webkit-tap-highlight-color:transparent;
 }
@@ -59,9 +62,17 @@ a{color:inherit;text-decoration:none}
   position:relative;
   width:var(--sheet);margin:0 auto;z-index:1;
   padding:0 var(--pad) 22px;
-  background:var(--black);
-  /* limt flatt på veggen: papirets hvite kjerne i den skårne kanten, og ingen skygge som løfter arket */
-  box-shadow:0 0 0 1px rgba(241,237,226,.55),0 1px 1px rgba(0,0,0,.45);
+}
+/* Arket er slitt i kantene: skåret rett, og revet noen steder, så papirets hvite kjerne synes. Kanten er et
+   bilde i ni ruter (print/torn-black.webp, 3 piksler per px): hjørnene er 60 x 80, og sidene mellom dem
+   gjentas, så riftene er like store hvor langt arket enn er. Midten er flat farge. */
+.poster::before,.torn::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  border:0 solid;
+  border-image:url(../assets/print/torn-black.webp) 240 180 / 80px 60px / 6px round;
+  /* fargen går inn under skjøtene i kanten også, så det ikke blir hårstreker når arket er forminsket */
+  --fill:linear-gradient(var(--black) 0 0);
+  background:var(--fill) center / calc(100% - 100px) calc(100% - 26px) no-repeat,var(--fill) center / calc(100% - 26px) calc(100% - 140px) no-repeat;
 }
 /* Logoen står så langt nede at passet går klar av toppen på den tredje A-en, på alle bredder. */
 .poster-top{position:relative;padding-top:max(30px,calc(79px - .111 * var(--col)))}
@@ -112,16 +123,16 @@ a{color:inherit;text-decoration:none}
   --face:Anton;--cap:.859;--lift:.061;--sink:.08;--acc:.37;--wght:400;--case:uppercase;
 }
 /* Tallene er de samme som i src/lib/faces.json, og kommer fra den samme målingen. */
-.row[data-face="anton"]{--face:Anton;--cap:0.859;--lift:0.061;--sink:0.08;--acc:0.37}
-.row[data-face="ultra"]{--face:Ultra;--cap:0.719;--lift:0.151;--sink:0.13;--acc:0.28}
-.row[data-face="sancreek"]{--face:Sancreek;--cap:0.763;--lift:0.067;--sink:0.17;--acc:0.231}
-.row[data-face="grenze"]{--face:"Grenze Gotisch";--cap:0.626;--lift:0.234;--sink:0.14;--acc:0.254;--wght:900;--case:none}
-.row[data-face="shrikhand"]{--face:Shrikhand;--cap:0.666;--lift:0.134;--sink:0.2;--acc:0.252}
-.row[data-face="bungee"]{--face:Bungee;--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.252}
-.row[data-face="rozha"]{--face:"Rozha One";--cap:0.56;--lift:0.23;--sink:0.21;--acc:0.207}
-.row[data-face="marker"]{--face:"Permanent Marker";--cap:0.74;--lift:0.15;--sink:0.11;--acc:0.329}
-.row[data-face="caprasimo"]{--face:Caprasimo;--cap:0.676;--lift:0.164;--sink:0.16;--acc:0.26}
-.row[data-face="protest"]{--face:"Protest Strike";--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.211}
+[data-face="anton"]{--face:Anton;--cap:0.859;--lift:0.061;--sink:0.08;--acc:0.37}
+[data-face="ultra"]{--face:Ultra;--cap:0.719;--lift:0.151;--sink:0.13;--acc:0.28}
+[data-face="sancreek"]{--face:Sancreek;--cap:0.763;--lift:0.067;--sink:0.17;--acc:0.231}
+[data-face="grenze"]{--face:"Grenze Gotisch";--cap:0.626;--lift:0.234;--sink:0.14;--acc:0.254;--wght:900;--case:none}
+[data-face="shrikhand"]{--face:Shrikhand;--cap:0.666;--lift:0.134;--sink:0.2;--acc:0.252}
+[data-face="bungee"]{--face:Bungee;--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.252}
+[data-face="rozha"]{--face:"Rozha One";--cap:0.56;--lift:0.23;--sink:0.21;--acc:0.207}
+[data-face="marker"]{--face:"Permanent Marker";--cap:0.74;--lift:0.15;--sink:0.11;--acc:0.329}
+[data-face="caprasimo"]{--face:Caprasimo;--cap:0.676;--lift:0.164;--sink:0.16;--acc:0.26}
+[data-face="protest"]{--face:"Protest Strike";--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.211}
 
 .row-inner{display:block}
 /* det som kan trykkes, er aldri lavere enn 44 px */
@@ -322,8 +333,8 @@ svg.row-picture{background:none}
 .poster--herman .row--coming .row-bar{grid-area:2 / 1;align-self:center;width:calc(100% + 10px);margin:0 -5px;opacity:.62;--tape:calc(var(--ink) * .7)}
 .poster--herman .row--coming .row-bar i:nth-child(n+3){display:none}
 .poster--herman .row--coming{max-width:none}
-/* En måned han ikke har skrevet ennå: bare teip, like stor som et navn på seks bokstaver. */
-.poster--herman .row--blank{--em:2.6;--s:3.2}
+/* En måned han ikke har skrevet ennå: bare teip, like høy og omtrent like lang som på de andre. */
+.poster--herman .row--blank{--em:8;--s:1.2}
 .poster--herman .row--blank .row-bar{width:var(--cell);margin:0;opacity:1}
 .poster--herman .row--coming[data-tier="1"]{--under:1.9;flex:0 0 100%}
 .poster--herman .row--coming[data-tier="1"] .row-inner{width:fit-content;margin:0 auto}
@@ -331,7 +342,8 @@ svg.row-picture{background:none}
 .poster--herman .row--coming:not([data-tier="1"]) .row-when{--when:18px}
 
 /* ---------- Fra døra: arket på avstand, før noen er sluppet inn. Logoen og tolv navn under teip. ---------- */
-.poster--door .row--coming[data-tier="0"]{--basis:100%;--most:100%;margin-top:14px}
+.poster--door .row-when{visibility:hidden}
+.poster--door .row--coming[data-tier="0"]{--basis:100%;--most:100%;--when:26px}
 .poster--door .row--coming[data-tier="0"] .row-bar{width:100%}
 .poster--door .row--coming[data-tier="0"] .row-bar i:nth-child(odd){margin-left:var(--a);margin-right:var(--b);transform:rotate(var(--r1))}
 .poster--door .row--coming[data-tier="0"] .row-bar i:nth-child(even){margin-left:var(--c);margin-right:var(--d);transform:rotate(var(--r2))}

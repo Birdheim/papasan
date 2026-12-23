@@ -41,7 +41,7 @@ export default function ProofDesk({ children }: { children: ReactNode }) {
 }
 
 function OpenDesk({ children }: { children: ReactNode }) {
-  const { tour, reload } = useTour();
+  const { tour, trial, reload } = useTour();
   const navigate = useNavigate();
   /* Samme adresse og samme lesing av måneden som billetten selv bruker (TicketSheet). */
   const open = parseMonth(useMatch("/m/:n")?.params.n);
@@ -66,7 +66,7 @@ function OpenDesk({ children }: { children: ReactNode }) {
     if (!canDeliver(form)) return;
     const input = { files: form.files.map((chosen) => chosen.file), text: form.text, shared: form.shared };
     courier.current ??= createCourier();
-    courier.current.send((onProgress) => deliver(n, input, onProgress), deliveryEvents(n, tell, reload), failureOf);
+    courier.current.send((onProgress) => deliver(n, input, onProgress, undefined, trial), deliveryEvents(n, tell, reload), failureOf);
   };
 
   /* AVBRYT tar ham rett tilbake til skjemaet. Bare billetten som lastes opp, kan avbryte. */

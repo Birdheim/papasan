@@ -19,9 +19,8 @@ export default function FirstVisit({ onLaid, onContinue }: Props) {
     <div className="sheet" ref={sheet}>
       <div className="sheet-dim" />
       <div className="sheet-body sheet-body--first">
-        <div className="slip" ref={slip} tabIndex={-1}>
+        <div className="slip torn" ref={slip} tabIndex={-1}>
           <Steps />
-          {/* VIDERE er foreløpig. Herman har ikke sagt ja til ordet ennå. */}
           <button type="button" className="button" onClick={() => leave(onContinue)}>
             VIDERE
           </button>

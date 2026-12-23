@@ -14,7 +14,7 @@ export default function NotOnList({ interrupted, onSignIn }: Props) {
   return (
     <>
       <div className="held">
-        <div className="slip guest-list">
+        <div className="slip torn guest-list">
           <h2 className="guest-verdict" tabIndex={-1} ref={message}>
             DU står ikke på lista.
           </h2>

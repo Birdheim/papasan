@@ -7,6 +7,7 @@ import {
   deliver,
   fileUrl,
   loadProofContent,
+  removeTrial,
   shareProof,
   stampProof,
   type DeliveryProgress,
@@ -106,7 +107,8 @@ const fake = vi.hoisted(() => {
     fails: new Map<string, string>(),
     /** Skrivingen av beviset blir hengende til testen slipper den. */
     holdCommit: null as null | { release: () => void; fail: (code: string) => void },
-    commits: [] as { path: string; fields: Record<string, unknown> }[][],
+    /** Det som ble skrevet i én omgang, for hver gang. deleted er et dokument som slettes. */
+    commits: [] as { path: string; fields: Record<string, unknown>; deleted?: true }[][],
   };
   return state;
 });
@@ -135,6 +137,7 @@ vi.mock("../firebase", () => ({
             return Promise.reject(Object.assign(new Error(message), { code: "storage/object-not-found" }));
           }
           const code = fake.fails.get(ref.path);
+          if (code === "aldri") return new Promise<void>(() => {});
           return code ? Promise.reject(Object.assign(new Error("fikk ikke slettet"), { code })) : Promise.resolve();
         },
         getDownloadURL: (ref: { path: string }) => {
@@ -170,9 +173,10 @@ vi.mock("firebase/firestore/lite", async (original) => {
       return failing("update", ref.path) ?? Promise.resolve();
     },
     writeBatch: () => {
-      const writes: { path: string; fields: Record<string, unknown> }[] = [];
+      const writes: { path: string; fields: Record<string, unknown>; deleted?: true }[] = [];
       return {
         set: (ref: { path: string }, fields: Record<string, unknown>) => writes.push({ path: ref.path, fields }),
+        delete: (ref: { path: string }) => writes.push({ path: ref.path, fields: {}, deleted: true }),
         commit: () => {
           fake.commits.push(writes);
           const failed = failing("commit");
@@ -1528,6 +1532,208 @@ describe("deliver: opprydningen når en fil ikke finnes ennå", () => {
   });
 });
 
+describe("deliver med trial: Herman prøver en levering selv", () => {
+  const THUMB = `data:image/jpeg;base64,/9j/${"A".repeat(400)}==`;
+  const makeThumb = async () => THUMB;
+
+  it("går samme vei som en ekte levering, og bare stedene er andre", async () => {
+    const seen: DeliveryProgress[] = [];
+    const input = { files: [file(100, "image/jpeg"), file(300, "video/mp4")], text: TEXT, shared: true };
+    const delivery = deliver(3, input, (progress) => seen.push({ ...progress }), makeThumb, true);
+    await settle();
+    expect(fake.tasks).toHaveLength(1);
+    expect(fake.tasks[0].metadata).toEqual({ contentType: "image/jpeg" });
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].finish();
+    await delivery.done;
+
+    const paths = fake.tasks.map((task) => task.path);
+    for (const path of paths) expect(path).toMatch(/^trial\/03\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(new Set(paths).size).toBe(2);
+    expect(fake.commits).toEqual([
+      [
+        {
+          path: "trialProofContents/03",
+          fields: {
+            text: TEXT,
+            files: [
+              { path: paths[0], type: "image/jpeg", size: 100 },
+              { path: paths[1], type: "video/mp4", size: 300 },
+            ],
+            thumb: THUMB,
+          },
+        },
+        { path: "trialProofs/03", fields: { deliveredAt: NOW, shared: true } },
+      ],
+    ]);
+    expect(seen.at(-1)).toEqual({ sent: 400, total: 400 });
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("uten trial går alt til Papasans steder, også når det er sagt rett ut", async () => {
+    const delivery = deliver(3, { files: [file(100)], text: TEXT, shared: false }, () => {}, makeThumb, false);
+    await settle();
+    fake.tasks[0].finish();
+    await delivery.done;
+    expect(fake.tasks[0].path).toMatch(/^proof\/03\//);
+    expect(fake.commits[0].map(({ path }) => path)).toEqual(["proofContents/03", "proofs/03"]);
+  });
+
+  it("rydder i sin egen mappe: ved AVBRYT, når serveren nekter, når nettet svikter, og når fila står stille", async () => {
+    vi.useFakeTimers();
+    const endings: Record<string, [unknown, (cancel: () => void) => Promise<void>]> = {
+      AVBRYT: [DeliveryCancelled, async (cancel) => cancel()],
+      "Storage nekter": [DeliveryRefused, async () => fake.tasks.at(-1)!.fail("storage/unauthorized")],
+      "nettet svikter": [NoContactError, async () => fake.tasks.at(-1)!.fail("storage/retry-limit-exceeded")],
+      "fila står stille": [
+        NoContactError,
+        async () => {
+          fake.tasks.at(-1)!.deaf = true;
+          await vi.advanceTimersByTimeAsync(STILL_MS);
+        },
+      ],
+      "Firestore nekter": [
+        DeliveryRefused,
+        async () => {
+          fake.fails.set("commit", "permission-denied");
+          fake.tasks.at(-1)!.finish();
+        },
+      ],
+    };
+    for (const [name, [kind, end]] of Object.entries(endings)) {
+      fake.deleted = [];
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, makeThumb, true);
+      const ended = outcome(delivery.done);
+      await vi.advanceTimersByTimeAsync(0);
+      const path = fake.tasks.at(-1)!.path;
+      expect(path, name).toMatch(/^trial\/01\//);
+      /* Fila er ikke der ennå første gang, og ryddes når den er kommet. */
+      fake.notFound.set(path, 1);
+      await end(() => delivery.cancel());
+      expect(await ended, name).toBeInstanceOf(kind);
+      await vi.advanceTimersByTimeAsync(TIDY_AGAIN_MS[0]);
+      expect(fake.deleted, name).toEqual([path, path]);
+      expect(vi.getTimerCount(), name).toBe(0);
+    }
+  });
+
+  it("nettet svikter mens prøvebeviset skrives: NoContactError, og filene får ligge", async () => {
+    fake.fails.set("commit", "unavailable");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, makeThumb, true);
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+});
+
+describe("removeTrial", () => {
+  const PATHS = ["trial/02/a", "trial/02/b", "trial/02/c"];
+  const GONE = [
+    [
+      { path: "trialProofContents/02", fields: {}, deleted: true },
+      { path: "trialProofs/02", fields: {}, deleted: true },
+    ],
+  ];
+
+  beforeEach(() => {
+    fake.documents.set("trialProofContents/02", {
+      text: TEXT,
+      files: PATHS.map((path) => ({ path, type: "image/png", size: 5 })),
+      thumb: "",
+    });
+  });
+
+  it("sletter filene, og så innholdet og leveringen i samme omgang", async () => {
+    await removeTrial(2);
+    expect(fake.asked).toEqual([{ what: "get", path: "trialProofContents/02" }]);
+    expect(fake.deleted).toEqual(PATHS);
+    expect(fake.commits).toEqual(GONE);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("en fil som ikke finnes, er ikke en feil", async () => {
+    vi.useFakeTimers();
+    for (const path of PATHS) fake.notFound.set(path, 1);
+    await removeTrial(2);
+    expect(fake.deleted).toEqual(PATHS);
+    expect(fake.commits).toEqual(GONE);
+    expect(logged).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("er det ikke noe prøvebevis, går det bra, og Storage hentes ikke", async () => {
+    fake.documents.clear();
+    await removeTrial(2);
+    expect(fake.loads).toBe(0);
+    expect(fake.deleted).toEqual([]);
+    expect(fake.commits).toEqual(GONE);
+  });
+
+  it("lot en fil seg ikke slette, står dokumentene, og et nytt forsøk tar resten", async () => {
+    fake.fails.set(PATHS[1], "storage/retry-limit-exceeded");
+    await expect(removeTrial(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(fake.commits).toEqual([]);
+
+    /* De to andre er borte nå. */
+    fake.fails.clear();
+    fake.deleted = [];
+    fake.notFound.set(PATHS[0], 1);
+    fake.notFound.set(PATHS[2], 1);
+    await removeTrial(2);
+    expect(fake.deleted).toEqual(PATHS);
+    expect(fake.commits).toEqual(GONE);
+  });
+
+  it("lot dokumentene seg ikke slette, går det å gjøre det om igjen", async () => {
+    fake.fails.set("commit", "unavailable");
+    await expect(removeTrial(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(fake.deleted).toEqual(PATHS);
+
+    fake.fails.clear();
+    fake.commits = [];
+    for (const path of PATHS) fake.notFound.set(path, 1);
+    await removeTrial(2);
+    expect(fake.commits).toEqual(GONE);
+  });
+
+  it("rører ingenting når innholdet ikke lot seg lese: stiene til filene står bare der", async () => {
+    for (const code of ["permission-denied", "unavailable"]) {
+      fake.fails.set("trialProofContents/02", code);
+      await expect(removeTrial(2), code).rejects.toBeInstanceOf(NoContactError);
+    }
+    expect(fake.deleted).toEqual([]);
+    expect(fake.commits).toEqual([]);
+  });
+
+  it("kaster NoContactError når Storage ikke lar seg hente, og da står dokumentene", async () => {
+    fake.loadFails = new TypeError("Failed to fetch dynamically imported module");
+    await expect(removeTrial(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(fake.commits).toEqual([]);
+  });
+
+  it("gir opp etter fristen når Storage aldri svarer, og da står dokumentene", async () => {
+    vi.useFakeTimers();
+    fake.fails.set(PATHS[2], "aldri");
+    const ended = removeTrial(2).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(PATIENCE_MS);
+    expect(await ended).toBeInstanceOf(NoContactError);
+    expect(fake.commits).toEqual([]);
+  });
+
+  it("nekter serveren, skrives koden og bare koden", async () => {
+    const written = consoles();
+    fake.fails.set(PATHS[0], "storage/unauthorized");
+    await expect(removeTrial(2)).rejects.toBeInstanceOf(NoContactError);
+    fake.fails.clear();
+    fake.fails.set("commit", "permission-denied");
+    await expect(removeTrial(2)).rejects.toBeInstanceOf(NoContactError);
+    expect(written()).toEqual([["storage/unauthorized"], ["firestore/permission-denied"]]);
+  });
+});
+
 describe("loadProofContent", () => {
   const thumb = `data:image/jpeg;base64,/9j/${"A".repeat(400)}==`;
   const stored: Fields = { text: "Tekst", files: [{ path: "proof/02/a", type: "image/png", size: 5 }], thumb };
@@ -1536,6 +1742,15 @@ describe("loadProofContent", () => {
     fake.documents.set("proofContents/02", stored);
     await expect(loadProofContent(2)).resolves.toEqual(stored);
     expect(fake.asked).toEqual([{ what: "get", path: "proofContents/02" }]);
+  });
+
+  it("leser trialProofContents/{måned} med trial, og bare det", async () => {
+    fake.documents.set("proofContents/02", stored);
+    fake.documents.set("trialProofContents/02", { ...stored, text: "Prøve" });
+    await expect(loadProofContent(2, true)).resolves.toEqual({ ...stored, text: "Prøve" });
+    expect(fake.asked).toEqual([{ what: "get", path: "trialProofContents/02" }]);
+    fake.fails.set("trialProofContents/02", "permission-denied");
+    await expect(loadProofContent(2, true)).resolves.toBeNull();
   });
 
   it("gir beviset uten bilde når det lille bildet er tomt, mangler eller ikke er et JPEG-bilde", async () => {
@@ -1611,6 +1826,19 @@ describe("shareProof", () => {
   it("setter shared til sann, og ingenting annet", async () => {
     await shareProof(2);
     expect(fake.asked).toEqual([{ what: "update", path: "proofs/02", fields: { shared: true } }]);
+  });
+
+  it("deler prøvebeviset med trial, og spør det samme stedet når serveren nekter", async () => {
+    await shareProof(2, true);
+    expect(fake.asked).toEqual([{ what: "update", path: "trialProofs/02", fields: { shared: true } }]);
+    fake.asked = [];
+    fake.fails.set("update trialProofs/02", "permission-denied");
+    fake.documents.set("trialProofs/02", { deliveredAt: Timestamp.fromMillis(0), shared: true });
+    await expect(shareProof(2, true)).resolves.toBeUndefined();
+    expect(fake.asked.map((request) => `${request.what} ${request.path}`)).toEqual([
+      "update trialProofs/02",
+      "get trialProofs/02",
+    ]);
   });
 
   it("går bra når serveren nekter fordi beviset allerede er delt", async () => {

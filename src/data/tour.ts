@@ -9,25 +9,40 @@ import { REFUSED, ask } from "./server";
 /* Turnéen slik serveren gir oss den. Herman får lese alle månedene i ett. Papasan, mor og
    minstemann får bare lese en måned som har åpnet, så for dem spør vi om én og én, og bare
    om dem som har åpnet etter klokka her. Reglene på serveren har siste ord: nekter den, er
-   måneden låst. Hermans stempler leses bare når bevis er slått på (proofsOn). */
+   måneden låst. Hermans stempler leses bare når bevis er slått på (proofsOn).
+   Med trial er det Herman som ser siden slik Papasan ser den. Da er prøvebevisene hans med. */
 
 const NUMBERS = Array.from({ length: 12 }, (_, i) => i + 1);
 
 /** Tolv måneder, n = 1..12 i rekkefølge. challenge er null der serveren ikke ga oss den,
     proof er null der ingenting er levert, og reaction er null der Herman ikke har stemplet.
-    Kaster NoContactError når serveren ikke kan nås. */
-export async function loadTour(role: Role, now: Date): Promise<TourMonth[]> {
-  const [challenges, proofs, reactions] = await Promise.all([
-    role === "herman" ? everyChallenge() : openedChallenges(now),
-    everyProof(),
+    Kaster NoContactError når serveren ikke kan nås.
+    trial er Herman som ser det Papasan ser: bare månedene som har åpnet, og prøvebeviset hans
+    der Papasan ikke har levert (trialMonth). */
+export async function loadTour(role: Role, now: Date, trial = false): Promise<TourMonth[]> {
+  const [challenges, proofs, reactions, trials] = await Promise.all([
+    role === "herman" && !trial ? everyChallenge() : openedChallenges(now),
+    everyProof("proofs"),
     proofsOn ? everyReaction() : new Map<number, Reaction>(),
+    trial && proofsOn ? everyProof("trialProofs") : new Map<number, ProofStatus>(),
   ]);
-  return NUMBERS.map((n) => ({
-    n,
-    challenge: challenges.get(n) ?? null,
-    proof: proofs.get(n) ?? null,
-    reaction: reactions.get(n) ?? null,
-  }));
+  return NUMBERS.map((n) => {
+    const month: TourMonth = {
+      n,
+      challenge: challenges.get(n) ?? null,
+      proof: proofs.get(n) ?? null,
+      reaction: reactions.get(n) ?? null,
+    };
+    return trial ? trialMonth(month, trials.get(n) ?? null) : month;
+  });
+}
+
+/** Måneden slik Herman får den når han ser det Papasan ser. Papasans eget bevis går alltid
+    foran, og er skjult når det ikke er delt. Ellers står prøvebeviset der, uten stempel: et
+    stempel hører til Papasans bevis. */
+function trialMonth(month: TourMonth, tried: ProofStatus | null): TourMonth {
+  if (month.proof) return month.proof.shared ? month : { ...month, proof: { ...month.proof, hidden: true } };
+  return tried ? { ...month, proof: { ...tried, trial: true }, reaction: null } : month;
 }
 
 /** Herman: hele months i én lesing. */
@@ -57,10 +72,10 @@ async function openedChallenges(now: Date): Promise<Map<number, Challenge>> {
   return found;
 }
 
-/** Alle fire: hele proofs i én lesing. */
-async function everyProof(): Promise<Map<number, ProofStatus>> {
+/** Alle fire: hele proofs i én lesing. Bare Herman: hele trialProofs, på samme måte. */
+async function everyProof(name: "proofs" | "trialProofs"): Promise<Map<number, ProofStatus>> {
   const found = new Map<number, ProofStatus>();
-  const answer = await ask(() => getDocs(collection(db, "proofs")));
+  const answer = await ask(() => getDocs(collection(db, name)));
   if (answer === REFUSED) return found;
   for (const status of answer.docs) {
     const n = monthFromId(status.id);

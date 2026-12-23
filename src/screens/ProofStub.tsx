@@ -6,6 +6,7 @@ import ProofView from "./ProofView";
 import ReactionView from "./ReactionView";
 import Sharing from "./Sharing";
 import StampForm from "./StampForm";
+import TrialNote from "./TrialNote";
 
 type Props = {
   n: number;
@@ -24,6 +25,7 @@ export default function ProofStub({ n, month, parts }: Props) {
 
   return (
     <div className="stub">
+      <TrialNote n={n} proof={month.proof} />
       {parts.form && <ProofForm n={n} />}
       {parts.sharing && <Sharing n={n} shared={parts.sharing === "shared"} arrived={openedWithForm} />}
       {parts.content && month.proof && <ProofView n={n} deliveredAt={month.proof.deliveredAt} />}

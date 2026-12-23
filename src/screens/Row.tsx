@@ -5,7 +5,7 @@ import type { RowMark, RowState } from "../lib/poster";
 import { openingDay } from "../lib/schedule";
 import { MONTHS } from "../lib/tour";
 import type { TourMonth } from "../types";
-import { FROM_POSTER } from "./useClose";
+import { FROM_ARCHIVE, FROM_POSTER } from "./useClose";
 
 type Props = {
   month: TourMonth;
@@ -42,11 +42,13 @@ function Bar({ strips = 3 }: { strips?: number }) {
   );
 }
 
-/** Et navn som er teipet over og ikke sier noe mer: slik er alle tolv fra døra. */
+/** Et navn som er teipet over og ikke sier noe mer: slik er alle tolv fra døra. Linja over teipen er
+    der, men synes ikke, så raden er like høy som når den sier hvilken måned det er. */
 export function TapedRow({ n, tier }: { n: number; tier: number }) {
   return (
     <li className="row row--coming" data-m={n} data-tier={tier}>
       <div className="row-inner">
+        <span className="row-when">{n}</span>
         <Bar strips={tier === 0 ? 7 : 3} />
       </div>
     </li>
@@ -129,7 +131,7 @@ export default function Row({ month, state, mark, picture, setting, tier, small,
           className="row-inner"
           id={id}
           to={`/m/${n}`}
-          state={FROM_POSTER}
+          state={archived ? FROM_ARCHIVE : FROM_POSTER}
           aria-current={state === "now" ? "true" : undefined}
         >
           {body}

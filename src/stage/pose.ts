@@ -6,12 +6,15 @@ export const LOW = 480;
 /** Arket på avstand: logoen er 224 px bred på en telefon på 390. */
 const FAR = 0.66;
 
+/** Vegg mellom arket og knappen. */
+const GAP = 24;
+
 export type Room = {
   width: number;
   height: number;
   /** Vegg over arket når han står foran det. */
   top: number;
-  /** Knappen og linja nederst. */
+  /** Knappen nederst. */
   foot: number;
   /** Høyden på arket med tolv teipede navn. */
   sheet: number;
@@ -23,8 +26,6 @@ export type Room = {
 export type Pose = {
   scale: number;
   y: number;
-  /** Hvor langt veggen bruker på å bli svart over knappen. */
-  fade: number;
   /** Bare i lave vinduer: arket alene henger så lite. */
   shrink: number;
 };
@@ -35,8 +36,7 @@ export function pose({ width, height, top, foot, sheet, wall, phone }: Room): Po
   const least = Math.min(0.9, width / wall);
   let scale = Math.max(FAR, least);
   const footTop = height - foot;
-  const fade = Math.max(70, Math.min(130, height * 0.15));
-  const room = footTop - fade * 0.85;
+  const room = footTop - GAP;
   let y = Math.max(top, Math.round(height * 0.115));
   let shrink = 1;
   if (y + sheet * scale > room) y = Math.max(phone ? 24 : top, Math.floor(room - sheet * scale));
@@ -46,7 +46,7 @@ export function pose({ width, height, top, foot, sheet, wall, phone }: Room): Po
   } else if (y + sheet * scale > room) {
     scale = Math.max((room - y) / sheet, least, 0.5);
   }
-  return { scale, y: y - top, fade, shrink };
+  return { scale, y: y - top, shrink };
 }
 
 const ease = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);

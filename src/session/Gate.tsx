@@ -6,6 +6,7 @@ import FirstVisit from "../screens/FirstVisit";
 import NoContact from "../screens/NoContact";
 import NotOnList from "../screens/NotOnList";
 import ProofDesk from "../screens/ProofDesk";
+import { useSetMonths } from "../stage/faces";
 import { arrivedBefore } from "../stage/seen";
 import Stage, { type Phase } from "../stage/Stage";
 import { useTour } from "../tour/context";
@@ -20,7 +21,7 @@ import { introSeen, markIntroSeen } from "./intro";
 export default function Gate({ children }: { children: ReactNode }) {
   const { session } = useSession();
   return (
-    <TourProvider role={session.status === "guest" ? session.role : null}>
+    <TourProvider me={session.status === "guest" ? session.role : null}>
       <Front>{children}</Front>
     </TourProvider>
   );
@@ -30,7 +31,8 @@ export default function Gate({ children }: { children: ReactNode }) {
     til plakaten. Månedene hentes mens han leser. Den som har vært her før, begynner foran plakaten. */
 function Front({ children }: { children: ReactNode }) {
   const { session, interrupted, signIn, retry } = useSession();
-  const { tour, months, role, reload } = useTour();
+  const { tour, months: loaded, role, trial, reload } = useTour();
+  const months = useSetMonths(loaded);
   const [inApp] = useState(() => isInAppBrowser(window.navigator.userAgent));
 
   /* Papasan får «slik virker det» først, én gang. Den er skrevet til ham, så de andre får den
@@ -44,6 +46,13 @@ function Front({ children }: { children: ReactNode }) {
   const lost = session.status === "no-contact" || (role != null && !intro && tour.status === "no-contact");
   const door = lost || session.status === "signed-out" || session.status === "not-on-list";
   const [phase, setPhase] = useState<Phase>(() => (arrivedBefore() ? "near" : "far"));
+  /* Herman ser siden slik Papasan ser den: helt fra begynnelsen, hver gang. */
+  const [tried, setTried] = useState(trial);
+  if (tried !== trial) {
+    setTried(trial);
+    setPhase(trial ? "far" : "near");
+    setIntroDone(!trial && introSeen());
+  }
   if (door && phase !== "far") setPhase("far");
 
   const rows = !lost && (!intro || laid) ? months : null;
@@ -73,6 +82,7 @@ function Front({ children }: { children: ReactNode }) {
         months={rows}
         go={rows != null && !intro}
         covered={intro || (inside && (open || linked != null))}
+        replay={trial}
       />
       {lost ? (
         <NoContact onRetry={session.status === "no-contact" ? retry : reload} />
@@ -87,14 +97,14 @@ function Front({ children }: { children: ReactNode }) {
         <FirstVisit
           onLaid={onLaid}
           onContinue={() => {
-            markIntroSeen();
+            if (!trial) markIntroSeen();
             setIntroDone(true);
           }}
         />
       )}
       {/* Skranken ligger over sidene: der er bevisskjemaene og leveringen, så de ikke blir borte når
           en billett lukkes eller han går tilbake midt i en opplasting. */}
-      {role != null && <ProofDesk key={role}>{inside && children}</ProofDesk>}
+      {role != null && <ProofDesk key={trial ? "trial" : role}>{inside && children}</ProofDesk>}
     </>
   );
 }

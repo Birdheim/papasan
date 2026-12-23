@@ -47,6 +47,8 @@ let env: RulesTestEnvironment;
    07 har tekst i opensAt. 08 mangler opensAt.
    09 har innhold, men ikke noe bevis. 10 har et bevis der shared er teksten "true".
    11 har et bevis, men ikke noe innhold.
+   Hermans prøvebevis (trialProofs og trialProofContents): 02 er levert og ikke delt, 03 er
+   levert og delt, 09 har innhold uten bevis. I 01 er det ikke noe.
    13, 1, 00 og januar er åpnede måneder med navn som ikke er en måned. */
 const FILES = [{ path: "proof/01/a", type: "image/png", size: 1 }];
 const CONTENT: Fields = { text: "Tekst", files: FILES, thumb: THUMB };
@@ -85,6 +87,11 @@ beforeEach(async () => {
     "proofContents/09": { text: "Tekst september", files: [{ path: "proof/09/a", type: "image/png", size: 1 }], thumb: THUMB },
     "proofContents/10": { text: "Tekst oktober", files: [{ path: "proof/10/a", type: "image/png", size: 1 }], thumb: THUMB },
     "reactions/03": { stamp: "godkjent", comment: "Tekst", stampedAt: fromNow(-MINUTE) },
+    "trialProofs/02": { deliveredAt: fromNow(-MINUTE), shared: false },
+    "trialProofs/03": { deliveredAt: fromNow(-MINUTE), shared: true },
+    "trialProofContents/02": { ...CONTENT, text: "Prøve februar" },
+    "trialProofContents/03": { ...CONTENT, text: "Prøve mars" },
+    "trialProofContents/09": { ...CONTENT, text: "Prøve september" },
   });
 });
 
@@ -115,18 +122,34 @@ function outsiders(): [string, Db][] {
   ];
 }
 
+type Parts = { proof?: Fields | null; content?: Fields | null };
+
 /** Leveringen slik siden gjør den: innholdet og selve leveringen i samme omgang.
-    null utelater det ene dokumentet. */
+    null utelater det ene dokumentet. into er samlingene det leveres til. */
 function deliver(
   db: Db,
   month: string,
-  parts: { proof?: Fields | null; content?: Fields | null } = {},
+  parts: Parts = {},
+  into: { proofs: string; contents: string } = { proofs: "proofs", contents: "proofContents" },
 ): Promise<void> {
   const proof = parts.proof === undefined ? { deliveredAt: serverTime(), shared: false } : parts.proof;
   const content = parts.content === undefined ? CONTENT : parts.content;
   const batch = db.batch();
-  if (content) batch.set(db.doc(`proofContents/${month}`), content);
-  if (proof) batch.set(db.doc(`proofs/${month}`), proof);
+  if (content) batch.set(db.doc(`${into.contents}/${month}`), content);
+  if (proof) batch.set(db.doc(`${into.proofs}/${month}`), proof);
+  return batch.commit();
+}
+
+/** Prøveleveringen, slik siden gjør den for Herman: det samme, til samlingene for seg selv. */
+function tryOut(db: Db, month: string, parts: Parts = {}): Promise<void> {
+  return deliver(db, month, parts, { proofs: "trialProofs", contents: "trialProofContents" });
+}
+
+/** Slettingen av et prøvebevis, slik siden gjør den: begge dokumentene i samme omgang. */
+function clearTrial(db: Db, month: string): Promise<void> {
+  const batch = db.batch();
+  batch.delete(db.doc(`trialProofContents/${month}`));
+  batch.delete(db.doc(`trialProofs/${month}`));
   return batch.commit();
 }
 
@@ -475,6 +498,18 @@ describe("Det lille bildet i beviset når det skrives", () => {
     await assertSucceeds(deliver(db, "01"));
   });
 
+  it("gjelder likt for Hermans prøvebevis: de samme bildene går, og de samme nektes", async () => {
+    const db = google(HERMAN);
+    for (const [what, value] of refused) {
+      await assertFails(tryOut(db, "01", { content: { ...CONTENT, thumb: value } })).catch(() => expect.fail(what));
+    }
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    for (const [what, value] of accepted) {
+      await assertSucceeds(tryOut(db, "01", { content: { ...CONTENT, thumb: value } })).catch(() => expect.fail(what));
+      await assertSucceeds(clearTrial(db, "01"));
+    }
+  });
+
   it("må være der: et bevis uten feltet thumb nektes", async () => {
     await assertFails(deliver(google(PAPASAN), "01", { content: { text: "Tekst", files: FILES } }));
     expect(await stored("proofs/01")).toBeUndefined();
@@ -503,7 +538,7 @@ describe("Det lille bildet i beviset når det skrives", () => {
     expect(Number(limit?.[1])).toBe(THUMB_MAX);
     expect(RULES).toContain("request.resource.data.thumb is string");
     expect(RULES).toContain("hasExactly(['text', 'files', 'thumb'])");
-    /* Feltet nevnes bare i regelen for å skrive innholdet: ingen regel for lesing ser på det. */
+    /* Feltet nevnes bare i kravene til innholdet: ingen regel for lesing ser på det. */
     const mentions = RULES.split("\n").filter((line) => !line.trim().startsWith("//") && line.includes("thumb"));
     expect(mentions).toHaveLength(5);
   });
@@ -881,6 +916,202 @@ describe("Det reglene for bevis ikke nevner", () => {
       }
       await assertFails(db.collection("proofContents/03/filer").get(SERVER)).catch(() => expect.fail(who));
       await assertFails(db.collection("reactions/03/svar").get(SERVER)).catch(() => expect.fail(who));
+    }
+  });
+});
+
+describe("Hermans prøvebevis", () => {
+  /** Alle som ikke er Herman, og Herman selv med feil i innloggingen. */
+  function notHerman(): [string, Db][] {
+    return [...[PAPASAN, ...AUDIENCE].map((email): [string, Db] => [email, google(email)]), ...outsiders()];
+  }
+
+  it("Herman får levere, og tidspunktet er serverens", async () => {
+    const before = Date.now();
+    await assertSucceeds(tryOut(google(HERMAN), "01"));
+    const proof = await stored("trialProofs/01");
+    expect(Object.keys(proof!).sort()).toEqual(["deliveredAt", "shared"]);
+    expect(proof!.shared).toBe(false);
+    expect(Math.abs((proof!.deliveredAt as firebase.firestore.Timestamp).toMillis() - before)).toBeLessThan(MINUTE);
+    expect(await stored("trialProofContents/01")).toEqual(CONTENT);
+    /* Papasans måned er ikke rørt. */
+    expect(await stored("proofs/01")).toBeUndefined();
+    expect(await stored("proofContents/01")).toBeUndefined();
+  });
+
+  it("Herman får lese dem: leveringene ett og ett og alle i ett, innholdet bare ett og ett", async () => {
+    const db = google(HERMAN);
+    for (const month of ["02", "03"]) await assertSucceeds(db.doc(`trialProofs/${month}`).get(SERVER));
+    expect((await assertSucceeds(db.doc("trialProofs/01").get(SERVER))).exists).toBe(false);
+    const all = await assertSucceeds(db.collection("trialProofs").get(SERVER));
+    expect(all.docs.map((proof) => proof.id)).toEqual(["02", "03"]);
+    const content = await assertSucceeds(db.doc("trialProofContents/02").get(SERVER));
+    expect(content.data()).toMatchObject({ text: "Prøve februar", thumb: THUMB });
+    expect((await assertSucceeds(db.doc("trialProofContents/01").get(SERVER))).exists).toBe(false);
+    await assertFails(db.collection("trialProofContents").get(SERVER));
+    await assertFails(db.collection("trialProofContents").limit(1).get(SERVER));
+  });
+
+  it("ingen andre får lese dem, heller ikke når prøvebeviset er delt", async () => {
+    for (const [who, db] of notHerman()) {
+      for (const month of ["01", "02", "03"]) {
+        await assertFails(db.doc(`trialProofs/${month}`).get(SERVER)).catch(() => expect.fail(`${who} ${month}`));
+        await assertFails(db.doc(`trialProofContents/${month}`).get(SERVER)).catch(() => expect.fail(`${who} ${month}`));
+      }
+      for (const name of ["trialProofs", "trialProofContents"]) {
+        await assertFails(db.collection(name).get(SERVER)).catch(() => expect.fail(`${who} ${name}`));
+        await assertFails(db.collection(name).limit(1).get(SERVER)).catch(() => expect.fail(`${who} ${name}`));
+      }
+    }
+  });
+
+  it("ingen andre får levere, dele, endre eller slette dem", async () => {
+    const proof = { deliveredAt: serverTime(), shared: false };
+    for (const [who, db] of notHerman()) {
+      await assertFails(tryOut(db, "01")).catch(() => expect.fail(who));
+      /* 09 har innhold fra før. Da er det bare rollen som står i veien. */
+      await assertFails(db.doc("trialProofs/09").set(proof)).catch(() => expect.fail(who));
+      await assertFails(db.doc("trialProofs/02").update({ shared: true })).catch(() => expect.fail(who));
+      await assertFails(db.doc("trialProofContents/02").update({ text: "Ny tekst" })).catch(() => expect.fail(who));
+      for (const path of ["trialProofs/02", "trialProofs/03", "trialProofContents/02", "trialProofContents/03"]) {
+        await assertFails(db.doc(path).delete()).catch(() => expect.fail(`${who} ${path}`));
+      }
+      await assertFails(clearTrial(db, "02")).catch(() => expect.fail(who));
+    }
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    expect(await stored("trialProofs/02")).toMatchObject({ shared: false });
+    expect(await stored("trialProofContents/02")).toMatchObject({ text: "Prøve februar" });
+    await assertSucceeds(google(HERMAN).doc("trialProofs/09").set(proof));
+  });
+
+  it("måneden må ha åpnet, finnes og hete noe riktig, som når Papasan leverer", async () => {
+    for (const month of ["05", "06", "07", "08", "13", "1", "00", "januar"]) {
+      await assertFails(tryOut(google(HERMAN), month)).catch(() => expect.fail(month));
+    }
+    await env.withSecurityRulesDisabled((context) =>
+      context.firestore().doc("months/01").update({ opensAt: fromNow(MINUTE) }),
+    );
+    await assertFails(tryOut(google(HERMAN), "01"));
+    await env.withSecurityRulesDisabled((context) =>
+      context.firestore().doc("months/01").update({ opensAt: fromNow(-1000) }),
+    );
+    await assertSucceeds(tryOut(google(HERMAN), "01"));
+  });
+
+  it("leveringen har de samme kravene som Papasans", async () => {
+    const db = google(HERMAN);
+    const good = { deliveredAt: serverTime(), shared: false };
+    const bad: [string, Parts][] = [
+      ["uten innhold", { content: null }],
+      ["uten leveringen", { proof: null }],
+      ["et annet tidspunkt", { proof: { ...good, deliveredAt: fromNow(0) } }],
+      ["shared er tekst", { proof: { ...good, shared: "true" } }],
+      ["et felt for mye", { proof: { ...good, trial: true } }],
+      ["et felt for lite", { proof: { deliveredAt: serverTime() } }],
+      ["for lang tekst", { content: { ...CONTENT, text: text(2001) } }],
+      ["teksten er et tall", { content: { ...CONTENT, text: 7 } }],
+      ["ingen filer", { content: { ...CONTENT, files: [] } }],
+      ["for mange filer", { content: { ...CONTENT, files: files(21) } }],
+      ["filene er ikke en liste", { content: { ...CONTENT, files: "trial/01/a" } }],
+      ["et felt for mye i innholdet", { content: { ...CONTENT, shared: true } }],
+      ["innhold uten thumb", { content: { text: "Tekst", files: FILES } }],
+    ];
+    for (const [what, parts] of bad) await assertFails(tryOut(db, "01", parts)).catch(() => expect.fail(what));
+    expect(await stored("trialProofs/01")).toBeUndefined();
+    expect(await stored("trialProofContents/01")).toBeUndefined();
+    const longest = { proof: { ...good, shared: true }, content: { ...CONTENT, text: text(2000), files: files(20) } };
+    await assertSucceeds(tryOut(db, "01", longest));
+  });
+
+  it("kravene står ett sted i regelfila, og brukes både til Papasans bevis og til prøvebeviset", () => {
+    /* Forsøkene over kan ikke finne alt som ville vært forskjellig med to kopier. */
+    const uses = (rule: string) => RULES.split("\n").filter((line) => !line.trim().startsWith("//") && line.includes(`&& ${rule}`));
+    expect(uses("isDelivery(month)")).toHaveLength(2);
+    expect(uses("isContent()")).toHaveLength(2);
+    expect(uses("isSharing()")).toHaveLength(2);
+  });
+
+  it("Herman får ikke levere to ganger, og ikke endre innholdet etterpå", async () => {
+    const db = google(HERMAN);
+    await assertSucceeds(tryOut(db, "01"));
+    for (const month of ["01", "02", "03"]) await assertFails(tryOut(db, month));
+    await assertFails(db.doc("trialProofContents/02").update({ text: "Ny tekst" }));
+    await assertFails(db.doc("trialProofContents/02").set(CONTENT));
+  });
+
+  it("Herman får dele det, én vei, og ingenting annet samtidig", async () => {
+    const proof = google(HERMAN).doc("trialProofs/02");
+    await assertFails(proof.update({ shared: true, deliveredAt: serverTime() }));
+    await assertFails(proof.update({ shared: true, text: "Tekst" }));
+    await assertFails(proof.update({ shared: "true" }));
+    const before = await stored("trialProofs/02");
+    await assertSucceeds(proof.update({ shared: true }));
+    expect(await stored("trialProofs/02")).toEqual({ ...before, shared: true });
+    await assertFails(proof.update({ shared: false }));
+    await assertFails(google(HERMAN).doc("trialProofs/01").update({ shared: true }));
+  });
+
+  it("Herman får slette det, delt eller ikke, og så levere på nytt", async () => {
+    const db = google(HERMAN);
+    for (const month of ["02", "03"]) {
+      await assertSucceeds(clearTrial(db, month));
+      expect(await stored(`trialProofs/${month}`)).toBeUndefined();
+      expect(await stored(`trialProofContents/${month}`)).toBeUndefined();
+      await assertSucceeds(tryOut(db, month));
+    }
+  });
+
+  it("å slette går også når det ikke er noe der, eller bare det ene dokumentet", async () => {
+    const db = google(HERMAN);
+    await assertSucceeds(clearTrial(db, "01"));
+    await assertSucceeds(clearTrial(db, "09"));
+    expect(await stored("trialProofContents/09")).toBeUndefined();
+  });
+
+  it("prøvebeviset er aldri et ekte bevis: Herman får ikke levere et, dele et eller slette et", async () => {
+    const db = google(HERMAN);
+    await assertFails(deliver(db, "01"));
+    /* Heller ikke halvt om halvt, der det ene dokumentet ligger blant prøvebevisene. */
+    await assertFails(deliver(db, "01", {}, { proofs: "proofs", contents: "trialProofContents" }));
+    await assertFails(deliver(db, "01", {}, { proofs: "trialProofs", contents: "proofContents" }));
+    await assertFails(db.doc("proofs/02").update({ shared: true }));
+    for (const path of ["proofs/02", "proofs/03", "proofContents/02", "proofContents/03", "reactions/03"]) {
+      await assertFails(db.doc(path).delete()).catch(() => expect.fail(path));
+    }
+    expect(await stored("proofs/01")).toBeUndefined();
+    expect(await stored("trialProofs/01")).toBeUndefined();
+  });
+
+  it("et delt prøvebevis åpner ingenting blant de ekte, og kan ikke stemples", async () => {
+    const db = google(HERMAN);
+    await assertSucceeds(tryOut(db, "01", { proof: { deliveredAt: serverTime(), shared: true } }));
+    await assertFails(stamp(db, "01"));
+    await assertFails(db.doc("proofContents/01").get(SERVER));
+    await assertSucceeds(db.doc("trialProofs/02").update({ shared: true }));
+    await assertFails(stamp(db, "02"));
+    for (const email of OTHERS) await assertFails(google(email).doc("proofContents/02").get(SERVER));
+  });
+
+  it("prøvebeviset står ikke i veien for Papasan, og hans bevis ikke i veien for prøven", async () => {
+    await assertSucceeds(tryOut(google(HERMAN), "01"));
+    await assertSucceeds(deliver(google(PAPASAN), "01"));
+    await assertSucceeds(tryOut(google(HERMAN), "04"));
+    await assertSucceeds(clearTrial(google(HERMAN), "01"));
+    expect(await stored("proofs/01")).toMatchObject({ shared: false });
+    expect(await stored("proofContents/01")).toEqual(CONTENT);
+  });
+
+  it("ingen får lese eller skrive under et prøvebevis, heller ikke Herman", async () => {
+    const paths = ["trialProofs/03/filer/a", "trialProofContents/03/filer/a"];
+    await env.withSecurityRulesDisabled(async (context) => {
+      for (const path of paths) await context.firestore().doc(path).set({ a: 1 });
+    });
+    for (const [who, db] of [["Herman", google(HERMAN)] as [string, Db], ...notHerman()]) {
+      for (const path of paths) {
+        await assertFails(db.doc(path).get(SERVER)).catch(() => expect.fail(`${who} ${path}`));
+        await assertFails(db.doc(path).set({ a: 2 })).catch(() => expect.fail(`${who} ${path}`));
+        await assertFails(db.doc(path).delete()).catch(() => expect.fail(`${who} ${path}`));
+      }
     }
   });
 });

@@ -7,7 +7,7 @@
 .stub{
   font-family:var(--font-body);font-weight:500;font-size:17px;line-height:1.4;
   display:flex;flex-direction:column;gap:16px;min-width:0;
-  margin:0 20px 24px;padding-top:20px;border-top:1px solid var(--rule);
+  margin:0 20px 24px;
 }
 .proof-form,.upload,.sharing,.proof,.reaction,.stamp-form{display:flex;flex-direction:column;gap:16px;min-width:0}
 .reaction,.stamp-form{padding-top:16px;border-top:1px solid var(--rule)}
@@ -26,6 +26,7 @@
 .alert p{margin:0}
 .alert:empty{position:absolute}
 .act{display:flex;flex-direction:column;gap:12px;min-width:0}
+.trial-note{margin:0;font-weight:700}
 
 /* Feltene: en overskrift eller ledetekst, og det som hører til */
 .field{display:flex;flex-direction:column;gap:10px;min-width:0}

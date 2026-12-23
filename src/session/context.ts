@@ -6,6 +6,7 @@ export type { Session } from "./machine";
 export type SessionValue = Snapshot & {
   signIn: () => void;
   retry: () => void;
+  signOut: () => void;
 };
 
 export const SessionContext = createContext<SessionValue | null>(null);

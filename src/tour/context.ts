@@ -13,11 +13,17 @@ export type Tour =
 /** tour er svaret slik det står nå. months er månedene skjermene viser: de forrige blir stående
     mens turnéen hentes på nytt, og er null når det ikke er noen å vise. contents er innholdet
     i bevisene, lest én gang for radene og billetten (src/lib/proof-cache.ts).
-    role er null til noen er sluppet inn. Da er det heller ingen måneder. */
+    role er null til noen er sluppet inn. Da er det heller ingen måneder. Den sier hvem siden
+    vises for. Det er den som er inne (me), bortsett fra når Herman ser siden slik Papasan ser
+    den: da er role papasan og trial sann, og det han leverer, er et prøvebevis som bare han ser. */
 export type TourValue = {
   tour: Tour;
   months: TourMonth[] | null;
   role: Role | null;
+  me: Role | null;
+  trial: boolean;
+  /** Bytter mellom Hermans egen side og Papasans. Gjør ingenting for de andre. */
+  setTrial: (on: boolean) => void;
   reload: () => void;
   contents: ProofCache;
 };

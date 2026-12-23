@@ -1,8 +1,8 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { proofsOn } from "../firebase";
-import { HOUSE } from "../lib/faces";
-import { em } from "../lib/lineup";
+import { FACES, HOUSE, faceOf } from "../lib/faces";
+import { em, fitTicket } from "../lib/lineup";
 import { deadlineDay, openingDay, osloDate } from "../lib/schedule";
 import { stubParts } from "../lib/stub";
 import { parseMonth } from "../lib/ticket";
@@ -11,13 +11,6 @@ import { useTour } from "../tour/context";
 import { useSending } from "./desk-context";
 import ProofStub from "./ProofStub";
 import { useClose } from "./useClose";
-
-/** Bredden av tittelen og av det lengste ordet i den, i em. Stilarket setter tittelen på én
-    linje når den blir stor nok, og ellers så stort som det lengste ordet tillater. */
-function titleFit(title: string): CSSProperties {
-  const word = Math.max(...title.split(/\s+/).map((part) => em(part, HOUSE)));
-  return { ["--line" as string]: em(title, HOUSE).toFixed(3), ["--word" as string]: word.toFixed(3) };
-}
 
 /** Billetten for én måned, over plakaten. Åpen når vi har utfordringen, ellers låst. */
 export default function TicketSheet() {
@@ -28,7 +21,7 @@ export default function TicketSheet() {
   /* Skranken (ProofDesk) vet om beviset for denne måneden er på vei opp. Da skal billetten
      ikke kunne lukkes ved et uhell: verken krysset eller Escape virker, og AVBRYT er veien ut. */
   const busy = useSending(n);
-  const { sheet, onClick } = useClose(busy);
+  const { sheet, onClick, outside } = useClose(busy);
 
   /* Fokus går til billetten når den åpnes, og tilbake til raden når den lukkes. Har talongen
      alt tatt fokus, får den beholde det: åpnes billetten midt i en opplasting (han gikk tilbake
@@ -53,51 +46,77 @@ export default function TicketSheet() {
   /* Talongen under utfordringen. Er bryteren av, finnes den ikke. */
   const parts = stubParts(month, role, proofsOn);
 
+  const name = MONTHS[n - 1].name;
+  /* Navnet står i månedens egen skrift, som på plakaten. */
+  const fit = challenge && fitTicket(challenge.title, faceOf(n, challenge.typeface));
+
   return (
-    <div className="sheet" ref={sheet} role="dialog" aria-modal="true" aria-labelledby="billett-tittel">
+    <div className="sheet" ref={sheet} role="dialog" aria-modal="true" aria-labelledby="billett-tittel" {...outside}>
       <div className="sheet-dim" />
       <div className="sheet-body">
         <div className="sheet-top">
-          <p className="sheet-heading">{MONTHS[n - 1].name}</p>
           {/* Lukk er foreløpig. Herman har ikke sagt ja til ordet ennå. */}
           <Link className="close" to="/" replace aria-label="Lukk" aria-disabled={busy || undefined} onClick={onClick}>
             ×
           </Link>
         </div>
-        {challenge ? (
-          <article className="slip ticket" ref={ticket}>
-            <h2
-              id="billett-tittel"
-              className="ticket-title"
-              tabIndex={-1}
-              ref={heading}
-              style={titleFit(challenge.title)}
-            >
-              {challenge.title}
-            </h2>
-            <p className="ticket-text">{challenge.text}</p>
-            {/* Januar står uten fristlinje. Det har Herman bestemt. */}
-            {n !== 1 && <p className="ticket-deadline">Frist {deadlineDay(n)}</p>}
-            {proof && (
+        {/* Billetten er i to deler, med hakk og perforering mellom: utfordringen, og talongen. */}
+        <article className="slip ticket" data-m={n} ref={ticket}>
+          <div className="ticket-main">
+            <p className="ticket-band">PAPASAN PÅ TURNÉ 2027</p>
+            <p className="ticket-month" style={{ ["--em" as string]: em(name, HOUSE).toFixed(3) }}>
+              {name}
+            </p>
+            {challenge && fit ? (
+              <>
+                <h2
+                  id="billett-tittel"
+                  className="ticket-title"
+                  data-face={fit.face}
+                  tabIndex={-1}
+                  ref={heading}
+                  style={{ ["--em" as string]: fit.em.toFixed(3), ["--cap" as string]: FACES[fit.face].cap }}
+                >
+                  {fit.lines.map((line, i) => (
+                    <span className="row-line" key={i}>
+                      {/* Mellomrommet er for den som får navnet lest opp. */}
+                      {i > 0 && " "}
+                      {line}
+                    </span>
+                  ))}
+                </h2>
+                <p className="ticket-text">{challenge.text}</p>
+              </>
+            ) : (
+              <>
+                <span className="row-bar" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <h2 id="billett-tittel" className="ticket-locked" tabIndex={-1} ref={heading}>
+                  dørene åpner <span>{openingDay(n)}</span>
+                </h2>
+              </>
+            )}
+          </div>
+          <div className="ticket-stub">
+            <p className="ticket-line">
+              <span>
+                NR. {String(n).padStart(2, "0")} / 12
+              </span>
+              {/* Januar står uten fristlinje. Det har Herman bestemt. */}
+              {challenge && !proof && n !== 1 && <span>Frist {deadlineDay(n)}</span>}
+            </p>
+            {challenge && proof && (
               <p className="ticket-done">
                 <span className="stamp">GJORT</span> <span>{osloDate(proof.deliveredAt)}</span>
               </p>
             )}
             {/* key: en annen måned er en annen talong, med sitt eget skjema. */}
             {parts && <ProofStub key={n} n={n} month={month} parts={parts} />}
-          </article>
-        ) : (
-          <article className="slip ticket" data-m={n}>
-            <span className="row-bar" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <h2 id="billett-tittel" className="ticket-locked" tabIndex={-1} ref={heading}>
-              dørene åpner <span>{openingDay(n)}</span>
-            </h2>
-          </article>
-        )}
+          </div>
+        </article>
       </div>
     </div>
   );

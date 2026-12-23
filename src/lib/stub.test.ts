@@ -122,6 +122,21 @@ describe("stubParts med bryteren på", () => {
     }
   });
 
+  it("et skjult bevis har ingen talong: måneden er levert, men Herman får ikke lese beviset", () => {
+    for (const role of ROLES) {
+      expect(stubParts(month({ ...unshared, hidden: true }), role, true), role).toBeNull();
+      expect(stubParts(month({ ...unshared, hidden: true }), role, false), role).toBeNull();
+    }
+  });
+
+  it("et prøvebevis er som Papasans eget: det vises, og kan deles", () => {
+    for (const proof of [unshared, shared]) {
+      const parts = stubParts(month({ ...proof, trial: true }), "papasan", true);
+      expect(parts).not.toBeNull();
+      expect(parts).toEqual(stubParts(month(proof), "papasan", true));
+    }
+  });
+
   it("skjemaet og beviset står aldri samtidig", () => {
     const months = [month(), month(unshared), month(shared), month(shared, reaction)];
     for (const role of ROLES) {

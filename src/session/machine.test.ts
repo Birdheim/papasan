@@ -78,7 +78,7 @@ describe("døra", () => {
     expect(d.lookups[0].email).toBe("papasan@example.com");
     d.lookups[0].answer.resolve("papasan");
     await d.settle();
-    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "papasan" });
+    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "papasan", email: "papasan@example.com" });
   });
 
   it("den som ikke står på lista logges ut, og beskjeden blir stående etterpå", async () => {
@@ -102,7 +102,7 @@ describe("døra", () => {
     d.user("herman@example.com");
     d.lookups[1].answer.resolve("herman");
     await d.settle();
-    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "herman" });
+    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "herman", email: "herman@example.com" });
   });
 
   it("en konto uten adresse står ikke på lista", () => {
@@ -122,6 +122,36 @@ describe("døra", () => {
     expect(d.status()).toBe("signed-out");
   });
 
+  it("LOGG UT viser døra med en gang, og et oppslag som er på vei, slipper ingen inn igjen", async () => {
+    const d = door();
+    d.user("papasan@example.com");
+    d.lookups[0].answer.resolve("papasan");
+    await d.settle();
+    d.user("papasan@example.com");
+    d.machine.signOut();
+    expect(d.status()).toBe("signed-out");
+    expect(d.deps.signOutQuietly).toHaveBeenCalledTimes(1);
+    d.lookups[1].answer.resolve("papasan");
+    await d.settle();
+    expect(d.status()).toBe("signed-out");
+    d.user(undefined);
+    expect(d.status()).toBe("signed-out");
+  });
+
+  it("etter LOGG UT kan han logge inn igjen", async () => {
+    const d = door();
+    d.user("herman@example.com");
+    d.lookups[0].answer.resolve("herman");
+    await d.settle();
+    d.machine.signOut();
+    d.user(undefined);
+    d.machine.signIn();
+    d.user("herman@example.com");
+    d.lookups[1].answer.resolve("herman");
+    await d.settle();
+    expect(d.status()).toBe("guest");
+  });
+
   it("et gammelt oppslag teller ikke når en annen har logget inn i mellomtiden", async () => {
     const d = door();
     d.user("fremmed@example.com");
@@ -130,7 +160,7 @@ describe("døra", () => {
     await d.settle();
     d.lookups[0].answer.resolve(null);
     await d.settle();
-    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "papasan" });
+    expect(d.machine.getSnapshot().session).toEqual({ status: "guest", role: "papasan", email: "papasan@example.com" });
     expect(d.deps.signOutQuietly).not.toHaveBeenCalled();
   });
 });

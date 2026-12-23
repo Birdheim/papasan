@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lookUpRole } from "../data/guest";
 import { PATIENCE_MS } from "../data/server";
+import { forgetArrival } from "../stage/seen";
 import { SessionContext } from "./context";
 import { signOutQuietly, startGoogleSignIn, watchUser } from "./google";
 import { createSessionMachine } from "./machine";
@@ -12,9 +13,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
   useEffect(() => machine.start(), [machine]);
   const snapshot = useSyncExternalStore(machine.subscribe, machine.getSnapshot);
-  const value = useMemo(
-    () => ({ ...snapshot, signIn: machine.signIn, retry: machine.retry }),
-    [snapshot, machine],
-  );
+  const value = useMemo(() => {
+    const signOut = () => {
+      forgetArrival();
+      machine.signOut();
+    };
+    return { ...snapshot, signIn: machine.signIn, retry: machine.retry, signOut };
+  }, [snapshot, machine]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FACES, faceOf, faceSheet, type FaceKey } from "./faces";
+import { FACES, MONTH_FACES, faceFont, faceOf, faceSheet, isHired, type FaceKey } from "./faces";
 import { comingTiers, fitName, fitNow, layOut, lineup, nameSetting, type LineupRow } from "./lineup";
 
 /* Tallene er regnet ut med det samme regnestykket som plakaten ble tegnet med. Navnene er oppdiktet. */
@@ -108,10 +108,19 @@ describe("skriftene", () => {
   });
 
   it("Google blir spurt om det samme alfabetet for alle", () => {
-    expect(faceSheet("anton")).toBeNull();
-    const alphabet = (key: FaceKey) => new URL(faceSheet(key)!).searchParams.get("text");
-    const others = (Object.keys(FACES) as FaceKey[]).filter((key) => key !== "anton");
-    expect(new Set(others.map(alphabet)).size).toBe(1);
-    expect(alphabet("ultra")).toMatch(/^ABC/);
+    const others = (Object.keys(FACES) as FaceKey[]).filter(isHired);
+    const alphabet = new URL(faceSheet(["ultra"])).searchParams.get("text");
+    expect(alphabet).toMatch(/^ABC/);
+    for (const key of others) expect(new URL(faceSheet([key])).searchParams.get("text")).toBe(alphabet);
+    /* Alle hentes i ett, og husskriften er på siden fra før. */
+    const all = new URL(faceSheet(others)).searchParams;
+    expect(all.getAll("family")).toHaveLength(others.length);
+    expect(all.getAll("text")).toEqual([alphabet]);
+    expect(MONTH_FACES).not.toContain("anton");
+  });
+
+  it("nettleseren spørres om skriften med vekten og navnet sitt", () => {
+    expect(faceFont("rozha")).toBe('400 20px "Rozha One"');
+    expect(faceFont("grenze")).toBe('900 20px "Grenze Gotisch"');
   });
 });

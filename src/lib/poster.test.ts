@@ -204,6 +204,18 @@ describe("rowPicture", () => {
     }
   });
 
+  it("et skjult bevis får aldri bilde, og et prøvebevis er som Papasans eget", () => {
+    const hidden: TourMonth = { ...unshared, proof: { deliveredAt, shared: false, hidden: true } };
+    for (const role of everyone) {
+      expect(rowPicture("played", hidden, role, true), role).toBe(false);
+      expect(stubParts(hidden, role, true), role).toBeNull();
+    }
+    for (const shared of [false, true]) {
+      const tried: TourMonth = { ...unshared, proof: { deliveredAt, shared, trial: true } };
+      expect(rowPicture("played", tried, "papasan", true)).toBe(true);
+    }
+  });
+
   it("svarer det samme som billetten gjør om selve beviset", () => {
     /* Bildet er en del av beviset. Raden skal aldri vise mer enn billetten, og heller ikke mindre. */
     for (const proofsOn of [true, false]) {
@@ -291,6 +303,18 @@ describe("pictureMonths", () => {
         { n: 2, deliveredAt: again },
       ]);
     }
+  });
+
+  it("det spørres aldri om et skjult bevis, men om prøvebevisene, delt eller ikke", () => {
+    const months = tour(4, { 1: false, 2: false, 3: true, 4: true });
+    months[0] = { ...months[0], proof: { deliveredAt, shared: false, hidden: true } };
+    months[1] = { ...months[1], proof: { deliveredAt, shared: false, trial: true } };
+    months[2] = { ...months[2], proof: { deliveredAt, shared: true, trial: true } };
+    expect(numbers(months, "papasan", true)).toEqual([2, 3, 4]);
+    /* Raden for det skjulte beviset er spilt likevel, med GJORT. */
+    const states = rowStates(months.map((month) => rowInput(month, "papasan", now)));
+    expect(states.slice(0, 4)).toEqual(["played", "played", "played", "played"]);
+    expect(rowMark(states[0], months[0], "papasan", true)).toBe("done");
   });
 
   it("med bryteren av hentes ingenting, for noen", () => {

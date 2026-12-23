@@ -12,6 +12,7 @@ const server = vi.hoisted(() => ({
   months: new Map<string, Record<string, unknown>>(),
   proofs: new Map<string, Record<string, unknown>>(),
   reactions: new Map<string, Record<string, unknown>>(),
+  trialProofs: new Map<string, Record<string, unknown>>(),
   /** Bryteren i src/firebase.ts: er bevis slått på? */
   proofsOn: false,
   /** Månedene serveren lar Papasan lese. */
@@ -44,7 +45,8 @@ vi.mock("firebase/firestore/lite", async (original) => ({
     server.lists.push(ref.path);
     const code = server.fails.get(ref.path);
     if (code) throw Object.assign(new Error("feil"), { code });
-    const documents = { months: server.months, proofs: server.proofs, reactions: server.reactions }[ref.path]!;
+    const { months, proofs, reactions, trialProofs } = server;
+    const documents = { months, proofs, reactions, trialProofs }[ref.path]!;
     return { docs: [...documents].map(([id, fields]) => ({ id, data: () => fields })) };
   },
 }));
@@ -61,6 +63,7 @@ beforeEach(() => {
   server.months = new Map(Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), month(i + 1)]));
   server.proofs = new Map();
   server.reactions = new Map();
+  server.trialProofs = new Map();
   server.proofsOn = false;
   server.opened = new Set(["01"]);
   server.fails = new Map();
@@ -272,5 +275,111 @@ describe("Hermans stempler i loadTour", () => {
     server.proofsOn = true;
     server.fails.set("reactions", "unavailable");
     await expect(loadTour("papasan", EVE)).rejects.toBeInstanceOf(NoContactError);
+  });
+});
+
+describe("loadTour med trial: Herman ser det Papasan ser", () => {
+  const STAMPED = new Date("2027-02-03T09:15:00.000Z");
+  const TRIED = new Date("2027-02-05T10:00:00.000Z");
+  const reaction = { stamp: "godkjent", comment: "Kommentar", stampedAt: Timestamp.fromDate(STAMPED) };
+  const delivered = (shared: boolean): Fields => ({ deliveredAt: Timestamp.fromDate(DELIVERED), shared });
+  const tried = (shared: boolean): Fields => ({ deliveredAt: Timestamp.fromDate(TRIED), shared });
+
+  beforeEach(() => {
+    server.proofsOn = true;
+    server.opened = new Set(["01", "02", "03"]);
+  });
+
+  it("spør bare om månedene som har åpnet, én og én, også når rollen er herman", async () => {
+    for (const role of ["papasan", "herman"] as const) {
+      server.gets = [];
+      server.lists = [];
+      const tour = await loadTour(role, MARCH, true);
+      expect(server.gets.toSorted(), role).toEqual(["months/01", "months/02", "months/03"]);
+      expect(server.lists.toSorted(), role).toEqual(["proofs", "reactions", "trialProofs"]);
+      expect(tour.map((m) => m.challenge?.title ?? null).slice(0, 4), role).toEqual(["Test 1", "Test 2", "Test 3", null]);
+    }
+  });
+
+  it("legger prøvebeviset på måneden, merket trial, delt eller ikke", async () => {
+    server.trialProofs.set("01", tried(false));
+    server.trialProofs.set("02", tried(true));
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(tour[0].proof).toStrictEqual({ deliveredAt: TRIED, shared: false, trial: true });
+    expect(tour[1].proof).toStrictEqual({ deliveredAt: TRIED, shared: true, trial: true });
+    for (const later of tour.slice(2)) expect(later.proof).toBeNull();
+  });
+
+  it("Papasans eget bevis går foran prøvebeviset, og er skjult når det ikke er delt", async () => {
+    server.proofs.set("01", delivered(false));
+    server.proofs.set("02", delivered(true));
+    server.proofs.set("03", delivered(false));
+    server.trialProofs.set("01", tried(true));
+    server.trialProofs.set("02", tried(false));
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(tour[0].proof).toStrictEqual({ deliveredAt: DELIVERED, shared: false, hidden: true });
+    expect(tour[1].proof).toStrictEqual({ deliveredAt: DELIVERED, shared: true });
+    expect(tour[2].proof).toStrictEqual({ deliveredAt: DELIVERED, shared: false, hidden: true });
+  });
+
+  it("stempelet følger Papasans bevis, og står aldri på et prøvebevis", async () => {
+    server.proofs.set("01", delivered(true));
+    server.trialProofs.set("02", tried(true));
+    server.reactions.set("01", reaction);
+    server.reactions.set("02", reaction);
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(tour[0].reaction).toEqual({ stamp: "godkjent", comment: "Kommentar", stampedAt: STAMPED });
+    expect(tour[1].proof?.trial).toBe(true);
+    expect(tour[1].reaction).toBeNull();
+  });
+
+  it("leser ikke prøvebevisene når bevis er slått av", async () => {
+    server.proofsOn = false;
+    server.proofs.set("02", delivered(false));
+    server.trialProofs.set("01", tried(true));
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(server.lists).toEqual(["proofs"]);
+    expect(tour[0].proof).toBeNull();
+    expect(tour[1].proof).toStrictEqual({ deliveredAt: DELIVERED, shared: false, hidden: true });
+  });
+
+  it("regnes som manglende uten Timestamp i deliveredAt, eller med et navn som ikke er en måned", async () => {
+    server.trialProofs.set("01", { shared: true });
+    server.trialProofs.set("2", tried(true));
+    server.trialProofs.set("13", tried(true));
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(tour.every((m) => m.proof === null)).toBe(true);
+  });
+
+  it("gir turnéen uten prøvebevis når reglene nekter", async () => {
+    server.proofs.set("01", delivered(true));
+    server.trialProofs.set("02", tried(true));
+    server.fails.set("trialProofs", "permission-denied");
+    const tour = await loadTour("papasan", MARCH, true);
+    expect(tour[0].proof).toStrictEqual({ deliveredAt: DELIVERED, shared: true });
+    expect(tour[1].proof).toBeNull();
+    expect(tour[1].challenge).not.toBeNull();
+  });
+
+  it("gir NoContactError når lesingen av prøvebevisene ikke når serveren", async () => {
+    server.fails.set("trialProofs", "unavailable");
+    await expect(loadTour("papasan", MARCH, true)).rejects.toBeInstanceOf(NoContactError);
+  });
+
+  it("uten trial er alt som før: prøvebevisene leses ikke, og ingen felt kommer til", async () => {
+    server.proofs.set("01", delivered(false));
+    server.proofs.set("02", delivered(true));
+    server.trialProofs.set("03", tried(true));
+    server.reactions.set("02", reaction);
+    for (const role of ["papasan", "herman", "mor", "minstemann"] as const) {
+      server.lists = [];
+      const tour = await loadTour(role, MARCH);
+      expect(server.lists, role).not.toContain("trialProofs");
+      expect(tour[0].proof, role).toStrictEqual({ deliveredAt: DELIVERED, shared: false });
+      expect(tour[1].proof, role).toStrictEqual({ deliveredAt: DELIVERED, shared: true });
+      expect(tour[1].reaction, role).not.toBeNull();
+      expect(tour[2].proof, role).toBeNull();
+      expect(await loadTour(role, MARCH, false), role).toStrictEqual(tour);
+    }
   });
 });

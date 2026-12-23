@@ -23,6 +23,8 @@ function write(key: string, value: string) {
 /** Har han gått bort til plakaten før? Da begynner siden der. */
 export const arrivedBefore = () => read(ARRIVED) === "1";
 export const markArrived = () => write(ARRIVED, "1");
+/** Han logget ut. Neste gang begynner siden ved døra. */
+export const forgetArrival = () => write(ARRIVED, "0");
 
 /** Er teipen tatt av måned n før? */
 export const tapeIsOff = (n: number) => read(TAPE) === String(n);

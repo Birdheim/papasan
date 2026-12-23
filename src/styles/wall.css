@@ -24,11 +24,18 @@ body{position:relative}
 .stage{
   position:relative;overflow:hidden;overflow:clip;
   min-height:100vh;min-height:100dvh;
-  background:var(--black);
 }
+/* Øverst og nederst går veggen over i murpussen siden selv har (se --plaster), så det ikke blir en strek
+   mot feltene Safari legger utenfor siden. Aldri inn over arket. */
+.stage::before,.stage::after{content:"";position:absolute;z-index:1;left:0;right:0;pointer-events:none}
+.stage::before{top:0;height:12px;background:linear-gradient(to bottom,var(--plaster),rgba(124,117,100,0))}
+.stage::after{bottom:0;height:64px;background:linear-gradient(to top,var(--plaster),rgba(124,117,100,0))}
+html.fits .stage::after,html[data-screen="door"] .stage::after,html[data-walking] .stage::after{height:10px}
 /* Den ene tingen som noen gang flyttes: veggen og arket sammen. Festepunktet er arkets øvre midtpunkt,
-   som også er veggens 0,0. Når siden står stille, har den ingen transform. */
+   som også er veggens 0,0. Når siden står stille, har den ingen transform. Laget er der hele tiden
+   (will-change), så telefonen ikke må tegne veggen på nytt idet han begynner å gå og idet han er framme. */
 .walk{
+  will-change:transform;
   position:relative;
   min-height:100vh;min-height:100dvh;
   padding:var(--top) 0 var(--under);
@@ -37,6 +44,11 @@ body{position:relative}
 /* arket får plass i vinduet: siden er nøyaktig ett vindu, og veggen under arket er det som er igjen */
 html.fits .walk{padding-bottom:0}
 .poster:focus{outline:none}
+/* Foran plakaten, før navnene er her: arket med logoen, og ingenting annet. Det går ned forbi vinduet. */
+html[data-screen="poster"] .poster--door{min-height:calc(100vh + 40px)}
+html[data-screen="poster"] .poster--door .rows{visibility:hidden}
+/* Arket slik det var, mens det nye tones inn over det (Stage.tsx) */
+.walk > .poster--before{position:absolute;top:var(--top);left:calc(50% - var(--sheet) / 2);margin:0;z-index:0}
 
 /* Veggen: en boks uten størrelse der 0,0 er arkets øvre midtpunkt. Bildene legges i veggens egne mål
    (CSS-px) fra src/stage/wall.ts. De tones inn når de er dekodet; teksten venter aldri på dem. */
@@ -47,11 +59,11 @@ html.fits .walk{padding-bottom:0}
   opacity:0;
 }
 .wall img.in{opacity:1;transition:opacity .2s linear}
-/* Utenfor bildene er siden svart. Der veggen slutter i bredden (vinduer bredere enn 1520 px), tones
+/* Der veggen slutter i bredden (vinduer bredere enn 1520 px), tones
    kanten ut i stedet for å stå som en strek. */
 .wall::before,.wall::after{content:"";position:absolute;top:-420px;height:2320px;width:120px;z-index:1;display:none}
-.wall::before{left:-761px;background:linear-gradient(to right,var(--black),rgba(13,12,11,0))}
-.wall::after{left:641px;background:linear-gradient(to left,var(--black),rgba(13,12,11,0))}
+.wall::before{left:-761px;background:linear-gradient(to right,var(--plaster),rgba(124,117,100,0))}
+.wall::after{left:641px;background:linear-gradient(to left,var(--plaster),rgba(124,117,100,0))}
 @media (min-width:1500px){.wall::before,.wall::after{display:block}}
 
 /* ---------- Døra: veggen på avstand ---------- */
@@ -68,20 +80,14 @@ html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-orig
   html[data-screen="poster"]:not([data-walking]) .poster-logo{width:40%;margin:0 auto}
 }
 
-/* Knappen og linja står nederst på sidens svart. Veggen tones ut over dem. */
-.door-fade{
-  position:fixed;z-index:4;left:0;right:0;bottom:0;
-  height:calc(var(--foot-h,146px) + var(--fade-h,127px));
-  background:linear-gradient(to bottom,rgba(13,12,11,0),rgba(13,12,11,.8) calc(var(--fade-h,127px) * .62),var(--black) var(--fade-h,127px));
-  pointer-events:none;
-}
+/* Knappen står nederst, rett på veggen. */
 .door-foot{
   position:fixed;z-index:5;left:0;right:0;bottom:0;
   max-width:30rem;margin:0 auto;padding:0 var(--edge) 28px;
 }
-.door-fade,.door-foot{transition:opacity .18s linear}
-/* Mens siden finner ut hvem det er: knappen og linja er borte, veggen og det teipede arket står, uten ord. */
-.door-fade[data-away],.door-foot[data-away]{opacity:0}
+.door-foot{transition:opacity .18s linear}
+/* Mens siden finner ut hvem det er: knappen er borte, veggen og det teipede arket står, uten ord. */
+.door-foot[data-away]{opacity:0}
 .button{
   display:flex;align-items:center;justify-content:center;
   width:100%;min-height:58px;padding:0 20px;border:0;border-radius:0;
@@ -90,9 +96,9 @@ html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-orig
   cursor:pointer;
 }
 .button:active{opacity:.75}
-.notice{margin:0 0 8px;max-width:13.5em;font-family:var(--font-body);font-weight:700;font-size:17px;line-height:1.35}
-.notice:empty{position:absolute;margin:0}
-.door-line{margin:14px 0 0;max-width:12em;font-family:var(--font-body);font-weight:500;font-size:17px;line-height:1.35;color:var(--muted)}
+/* En beskjed er en svart lapp på veggen, så den kan leses. */
+.notice{width:fit-content;margin:0 0 10px;padding:9px 12px 10px;background:var(--black);font-family:var(--font-body);font-weight:700;font-size:17px;line-height:1.35}
+.notice:empty{position:absolute;margin:0;padding:0}
 :where(.button,.close,.remove,.option input,.field textarea,.proof-files video):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
 
 /* ---------- En ny måned: teipen tas av ---------- */
@@ -110,9 +116,9 @@ html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-orig
 }
 .tape-off .pull:first-child{margin-top:0}
 /* vinduets venstre kant er skrå, så enden som er igjen mens biten dras av, er revet og ikke klippet */
-.tape-off .pull i{position:absolute;inset:-3px 0;overflow:hidden;clip-path:polygon(5px 0,100% 0,100% 100%,0 100%);will-change:transform}
+.tape-off .pull i{position:absolute;inset:-3px 0;overflow:hidden;clip-path:polygon(5px 0,100% 0,100% 100%,0 100%)}
 .tape-off .pull:nth-child(even) i{clip-path:polygon(0 0,100% 0,100% 100%,4px 100%)}
-.tape-off .pull b{position:absolute;inset:3px 0;will-change:transform}
+.tape-off .pull b{position:absolute;inset:3px 0}
 /* Teipen er den samme som på de andre navnene (samme bilde av rullen), men her ligger den over
    rødt trykk. Under den ligger derfor et tett, svart lag, så prikkene i teipen er svarte og ikke røde. */
 .tape-off .pull b::before{content:"";position:absolute;inset:1px 3px;background:var(--black)}

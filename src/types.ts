@@ -12,8 +12,12 @@ export const ROLES: readonly Role[] = ["papasan", "herman", "mor", "minstemann"]
 /** En måneds utfordring, slik den ligger i months/{01..12}. */
 export type Challenge = { title: string; text: string; place?: string; typeface?: string };
 
-/** Det alle fire kan se om et bevis: at det er levert, når, og om det er delt. */
-export type ProofStatus = { deliveredAt: Date; shared: boolean };
+/** Det alle fire kan se om et bevis: at det er levert, når, og om det er delt.
+    De to siste finnes bare når Herman ser siden slik Papasan ser den (loadTour med trial):
+    - trial: et prøvebevis Herman har levert selv. Det ligger for seg selv, i trialProofs.
+    - hidden: Papasans eget bevis, som ikke er delt. Måneden er levert, men Herman får ikke
+      lese beviset. */
+export type ProofStatus = { deliveredAt: Date; shared: boolean; trial?: true; hidden?: true };
 
 /** Én fil i et bevis. path er stien i Storage, type er MIME-typen, size er antall byte. */
 export type ProofFile = { path: string; type: string; size: number };

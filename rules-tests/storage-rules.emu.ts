@@ -35,7 +35,9 @@ let env: RulesTestEnvironment;
 
 /* Før hver test:
    01 er ikke levert, men har en fil fra et forsøk. 02 er levert og ikke delt. 03 er levert og delt.
-   10 har et bevis der shared er teksten "true". annet/x ligger utenfor det reglene nevner. */
+   10 har et bevis der shared er teksten "true". annet/x ligger utenfor det reglene nevner.
+   Hermans prøvebevis (trial): 01 er ikke levert, men har en fil. 02 er levert og ikke delt,
+   03 er levert og delt. */
 beforeAll(async () => {
   env = await connect();
 });
@@ -46,12 +48,17 @@ beforeEach(async () => {
     "proofs/02": { deliveredAt: fromNow(-MINUTE), shared: false },
     "proofs/03": { deliveredAt: fromNow(-MINUTE), shared: true },
     "proofs/10": { deliveredAt: fromNow(-MINUTE), shared: "true" },
+    "trialProofs/02": { deliveredAt: fromNow(-MINUTE), shared: false },
+    "trialProofs/03": { deliveredAt: fromNow(-MINUTE), shared: true },
   });
   await fillBucket(env, {
     "proof/01/x": PNG,
     "proof/02/x": PNG,
     "proof/03/x": PNG,
     "proof/10/x": PNG,
+    "trial/01/x": PNG,
+    "trial/02/x": PNG,
+    "trial/03/x": PNG,
     "annet/x": PNG,
   });
 });
@@ -119,14 +126,22 @@ describe("Fila med reglene for Storage", () => {
 
   it("slår opp høyst to dokumenter i Firestore i hver regel", () => {
     /* Emulatoren håndhever ikke grensen på to dokumenter, så den telles her: rollen hentes
-       ett sted, og beviset er det eneste andre dokumentet reglene nevner. */
-    const lookups = RULES.split("\n").filter((line) => !line.trim().startsWith("//") && /firestore\.(get|exists)\(/.test(line));
-    expect(lookups.filter((line) => line.includes("/guests/"))).toHaveLength(1);
-    expect(lookups.filter((line) => !line.includes("/guests/")).every((line) => line.includes("proofPath(month)"))).toBe(true);
+       ett sted, og det eneste andre dokumentet er beviset. For filene i proof er det Papasans
+       bevis, og for filene i trial er det prøvebeviset, aldri begge. */
+    const lookups = (part: string) =>
+      part.split("\n").filter((line) => !line.trim().startsWith("//") && /firestore\.(get|exists)\(/.test(line));
+    expect(lookups(RULES).filter((line) => line.includes("/guests/"))).toHaveLength(1);
+    const [real, trial, ...rest] = RULES.split("match /trial/{month}/{id}");
+    expect(rest).toEqual([]);
+    const proofs = lookups(real).filter((line) => !line.includes("/guests/"));
+    expect(proofs.length).toBeGreaterThan(0);
+    expect(proofs.every((line) => /\(proofPath\(month\)\)/.test(line))).toBe(true);
+    expect(lookups(trial).map((line) => line.trim())).toEqual(["&& !firestore.exists(trialProofPath(month));"]);
     const documents = RULES.match(/\/databases\/\(default\)\/documents\/(\w+)\//g);
     expect([...new Set(documents)].sort()).toEqual([
       "/databases/(default)/documents/guests/",
       "/databases/(default)/documents/proofs/",
+      "/databases/(default)/documents/trialProofs/",
     ]);
   });
 });
@@ -358,6 +373,98 @@ describe("Opprydding etter en avbrutt levering", () => {
 
   it("ingen får slette noe utenfor proof/{måned}/{fil}", async () => {
     await assertFails(google(PAPASAN).ref("annet/x").delete());
+  });
+});
+
+describe("Filene i Hermans prøvebevis", () => {
+  /** Alle som ikke er Herman, og Herman selv med feil i innloggingen. */
+  function notHerman(): [string, Bucket][] {
+    return [
+      ...everyone().filter(([who]) => who !== HERMAN),
+      ["Herman, ubekreftet adresse", google(HERMAN, { email_verified: false })],
+      ["Herman, med passord", google(HERMAN, { firebase: { sign_in_provider: "password" } })],
+    ];
+  }
+
+  it("Herman ser dem, levert eller ikke, delt eller ikke", async () => {
+    const bucket = google(HERMAN);
+    for (const month of ["01", "02", "03"]) await allSucceed(look(bucket, `trial/${month}/x`));
+  });
+
+  it("ingen andre ser dem, heller ikke når prøvebeviset er delt", async () => {
+    for (const [who, bucket] of notHerman()) {
+      for (const month of ["01", "02", "03"]) await allFail(look(bucket, `trial/${month}/x`), `${who} ${month}`);
+    }
+  });
+
+  it("ingen får liste dem opp, heller ikke Herman", async () => {
+    for (const [who, bucket] of everyone()) {
+      await allFail(
+        [bucket.ref("trial/03").listAll(), bucket.ref("trial/03").list({ maxResults: 1 }), bucket.ref("trial").listAll()],
+        who,
+      );
+    }
+  });
+
+  it("Herman får laste opp bilder og video til en måned der prøven ikke er levert", async () => {
+    const bucket = google(HERMAN);
+    await assertSucceeds(upload(bucket, "trial/01/bilde"));
+    await assertSucceeds(upload(bucket, "trial/01/video", { contentType: "video/quicktime" }));
+    /* 10 er levert av Papasan. Det står ikke i veien for prøven. */
+    await assertSucceeds(upload(bucket, "trial/10/bilde"));
+    expect(await storedUnder(env, "trial/01")).toEqual(["trial/01/bilde", "trial/01/video", "trial/01/x"]);
+  });
+
+  it("med de samme grensene som for Papasan: ikke etter levering, og bare til en måned", async () => {
+    const bucket = google(HERMAN);
+    for (const month of ["02", "03", "13", "1", "00", "januar", "001", "01x"]) {
+      await allFail([upload(bucket, `trial/${month}/ny`)], month);
+    }
+    await allFail([upload(bucket, "trial/ny"), upload(bucket, "trial/01/mappe/ny"), upload(bucket, "trials/01/ny")]);
+  });
+
+  it("med de samme grensene som for Papasan: ikke annet enn bilder og video, og ikke over en fil som ligger der", async () => {
+    const bucket = google(HERMAN);
+    for (const contentType of ["text/plain", "text/html", "application/pdf", "application/javascript", "audio/mpeg", "ximage/png"]) {
+      await allFail([upload(bucket, "trial/01/ny", { contentType })], contentType);
+    }
+    await assertFails(upload(bucket, "trial/01/x"));
+    await assertFails(bucket.ref("trial/01/x").updateMetadata({ contentType: "video/mp4" }));
+    /* Kravene, også størrelsen, står ett sted og brukes to ganger. */
+    expect(RULES.split("&& isNewFile(month)")).toHaveLength(3);
+    expect(RULES.split("request.resource.size")).toHaveLength(2);
+  });
+
+  it("ingen andre får laste opp eller slette der, heller ikke Papasan", async () => {
+    for (const [who, bucket] of notHerman()) {
+      await allFail([upload(bucket, "trial/01/ny"), upload(bucket, "trial/03/ny")], who);
+      await allFail([bucket.ref("trial/01/x").delete(), bucket.ref("trial/03/x").delete()], who);
+    }
+    expect(await storedUnder(env, "trial/01")).toEqual(["trial/01/x"]);
+    expect(await storedUnder(env, "trial/03")).toEqual(["trial/03/x"]);
+  });
+
+  it("Herman får slette når som helst, også etter levering", async () => {
+    for (const month of ["01", "02", "03"]) {
+      await assertSucceeds(google(HERMAN).ref(`trial/${month}/x`).delete());
+      expect(await storedUnder(env, `trial/${month}`)).toEqual([]);
+    }
+  });
+
+  it("Herman får fortsatt ikke laste opp eller slette noe blant Papasans filer", async () => {
+    const bucket = google(HERMAN);
+    await allFail([upload(bucket, "proof/01/ny"), upload(bucket, "proof/12/ny")]);
+    for (const month of ["01", "02", "03"]) await allFail([bucket.ref(`proof/${month}/x`).delete()], month);
+    expect(await storedUnder(env, "proof/01")).toEqual(["proof/01/x"]);
+  });
+
+  it("prøvebeviset stenger ikke for Papasan: han laster opp til en måned der bare prøven er levert", async () => {
+    await env.withSecurityRulesDisabled((context) =>
+      context.firestore().doc("trialProofs/01").set({ deliveredAt: fromNow(-MINUTE), shared: true }),
+    );
+    await assertSucceeds(upload(google(PAPASAN), "proof/01/ny"));
+    /* Og at prøven er delt, åpner ikke filene hans for de andre. */
+    for (const email of OTHERS) await allFail(look(google(email), "proof/01/ny"), email);
   });
 });
 
