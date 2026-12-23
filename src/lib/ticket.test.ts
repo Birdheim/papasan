@@ -7,6 +7,11 @@ describe("monthFromSearch", () => {
     for (let n = 1; n <= 12; n++) expect(monthFromSearch(`?m=${n}`)).toBe(n);
   });
 
+  it("leser lydprøven", () => {
+    expect(monthFromSearch("?m=0")).toBe(0);
+    expect(monthFromSearch("?m=00")).toBe(0);
+  });
+
   it("tåler null foran og andre ting i adressen", () => {
     expect(monthFromSearch("?m=03")).toBe(3);
     expect(monthFromSearch("?x=1&m=7")).toBe(7);
@@ -14,7 +19,7 @@ describe("monthFromSearch", () => {
   });
 
   it("gir null når det ikke er en måned", () => {
-    for (const s of ["", "?", "?m=", "?m=0", "?m=13", "?m=00", "?m=1.5", "?m=-1", "?m=mars", "?n=3"]) {
+    for (const s of ["", "?", "?m=", "?m=000", "?m=13", "?m=1.5", "?m=-1", "?m=mars", "?n=3"]) {
       expect(monthFromSearch(s)).toBeNull();
     }
   });

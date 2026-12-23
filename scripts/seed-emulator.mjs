@@ -15,6 +15,7 @@
    Det har også det lille bildet til raden på plakaten (thumb), slik siden lager det av det
    første bildet når Papasan leverer. Det er også laget her.
    Video lages ikke her. Den prøves ved å levere en fra skjemaet på siden.
+   Lydprøven er nummer 0, og er med bare når den står i --open: --open=0,1.
    Tall kan også skrives som 1-12. Hver kjøring begynner med tom database og tom bøtte.
    Klokka i nettleseren bestemmer hva Papasan spør om, så åpne siden med ?now=2027-03-21
    foran #-tegnet for å late som det er mars. */
@@ -36,7 +37,9 @@ process.env.FIRESTORE_EMULATOR_HOST = FIRESTORE;
 process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH;
 delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
+/* Nummer 0 er lydprøven. Den er med bare når den er nevnt i --open. */
 const MONTHS = [
+  "lydprøve",
   "januar",
   "februar",
   "mars",
@@ -79,9 +82,9 @@ function monthList(name, value) {
   const months = new Set();
   for (const part of (value ?? "").split(",").filter((piece) => piece.trim() !== "")) {
     const match = /^\s*(\d{1,2})(?:\s*-\s*(\d{1,2}))?\s*$/.exec(part);
-    const from = match ? Number(match[1]) : 0;
+    const from = match ? Number(match[1]) : -1;
     const to = match ? Number(match[2] ?? match[1]) : 0;
-    if (from < 1 || to > 12 || from > to) stop(`--${name}: «${part.trim()}» er ikke en måned fra 1 til 12.`);
+    if (from < 0 || to > 12 || from > to) stop(`--${name}: «${part.trim()}» er ikke en måned fra 1 til 12, eller 0.`);
     for (let n = from; n <= to; n++) months.add(n);
   }
   return months;
@@ -286,11 +289,13 @@ for (const guest of GUESTS) {
   batch.set(db.doc(`guests/${guest.email}`), { role: guest.role });
 }
 
-for (let n = 1; n <= 12; n++) {
+if (!open.has(0)) missing.add(0);
+
+for (let n = 0; n <= 12; n++) {
   if (!missing.has(n)) {
     batch.set(db.doc(`months/${two(n)}`), {
-      title: `Test ${MONTHS[n - 1]}`,
-      text: `Tekst for ${MONTHS[n - 1]}.\nAndre linje.`,
+      title: `Test ${MONTHS[n]}`,
+      text: `Tekst for ${MONTHS[n]}.\nAndre linje.`,
       opensAt: Timestamp.fromMillis(open.has(n) ? now - HOUR : now + YEAR),
     });
   }
@@ -303,7 +308,7 @@ for (let n = 1; n <= 12; n++) {
     for (const file of files) await upload(file.path, file.type, file.content);
     batch.set(db.doc(`proofs/${two(n)}`), { deliveredAt: Timestamp.fromMillis(now), shared: shared.has(n) });
     batch.set(db.doc(`proofContents/${two(n)}`), {
-      text: `Tekst til beviset for ${MONTHS[n - 1]}.\nAndre linje.`,
+      text: `Tekst til beviset for ${MONTHS[n]}.\nAndre linje.`,
       files: files.map(({ path, type, content }) => ({ path, type, size: content.length })),
       /* Det første bildet, forminsket til 160 piksler på den lengste siden. */
       thumb: `data:image/jpeg;base64,${jpeg(120, 160, [150, 40, 30]).toString("base64")}`,
@@ -311,8 +316,8 @@ for (let n = 1; n <= 12; n++) {
   }
   if (stamped.has(n)) {
     batch.set(db.doc(`reactions/${two(n)}`), {
-      stamp: STAMPS[(n - 1) % STAMPS.length],
-      comment: `Kommentar til ${MONTHS[n - 1]}.\nAndre linje.`,
+      stamp: STAMPS[(n + 2) % STAMPS.length],
+      comment: `Kommentar til ${MONTHS[n]}.\nAndre linje.`,
       stampedAt: Timestamp.fromMillis(now),
     });
   }
@@ -346,7 +351,7 @@ function list(months) {
   return months.length > 0 ? months.map(two).join(", ") : "ingen";
 }
 
-const all = Array.from({ length: 12 }, (_, i) => i + 1);
+const all = Array.from({ length: 13 }, (_, n) => n);
 const written = all.filter((n) => !missing.has(n));
 
 console.log(`Emulatorene er fylt (prosjekt ${PROJECT}).`);

@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { FACES, HOUSE, faceOf } from "../lib/faces";
 import { em, fitTicket } from "../lib/lineup";
-import { deadlineDay, openingDay, osloDate } from "../lib/schedule";
+import { now } from "../lib/clock";
+import { monthAt } from "../lib/poster";
+import { deadlineDay, openingDay, osloDate, waitsAt } from "../lib/schedule";
 import { stubParts } from "../lib/stub";
 import { parseMonth } from "../lib/ticket";
-import { MONTHS } from "../lib/tour";
+import { monthName } from "../lib/tour";
 import { useTour } from "../tour/context";
 import { useSending, useUploading } from "./desk-context";
 import ProofStub from "./ProofStub";
@@ -42,17 +44,19 @@ export default function TicketSheet() {
   /* Måneden han sto på uten bevis. Kommer beviset mens billetten er oppe, er det nettopp levert,
      og da slås stempelet ned mens han ser på. */
   const [waited, setWaited] = useState<number | null>(null);
-  const waiting = n != null && months != null && months[n - 1].proof == null;
+  const month = n != null && months != null ? monthAt(months, n) : null;
+  const waiting = month != null && month.proof == null;
   if (waiting && waited !== n) setWaited(n);
 
   if (n == null) return <Navigate to="/" replace />;
   if (months == null || role == null) return null;
+  /* Lydprøven finnes ikke før vi får lese den. */
+  if (month == null) return <Navigate to="/" replace />;
 
-  const month = months[n - 1];
   const { challenge, proof } = month;
-  const parts = stubParts(month, role, proofs);
+  const parts = stubParts(month, role, proofs, waitsAt(n, now()));
 
-  const name = MONTHS[n - 1].name;
+  const name = monthName(n);
   /* Navnet står i månedens egen skrift, som på plakaten. */
   const fit = challenge && fitTicket(challenge.title, faceOf(n, challenge.typeface));
 
@@ -111,8 +115,8 @@ export default function TicketSheet() {
               <span>
                 NR. {String(n).padStart(2, "0")} / 12
               </span>
-              {/* Januar står uten fristlinje. Det har Herman bestemt. */}
-              {challenge && !proof && n !== 1 && <span>Frist {deadlineDay(n)}</span>}
+              {/* Januar står uten fristlinje. Det har Herman bestemt. Lydprøven har ingen frist. */}
+              {challenge && !proof && n > 1 && <span>Frist {deadlineDay(n)}</span>}
             </p>
             {challenge && proof && (
               <p className="ticket-done">

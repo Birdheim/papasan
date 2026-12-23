@@ -82,7 +82,7 @@ describe("loadTour for Papasan", () => {
 
   it("spør bare om månedene som har åpnet etter klokka, og aldri om hele samlingen", async () => {
     const tour = await loadTour("papasan", EVE);
-    expect(server.gets).toEqual(["months/01"]);
+    expect(server.gets.toSorted()).toEqual(["months/00", "months/01"]);
     expect(server.lists).toEqual(["proofs"]);
     expect(tour[0].challenge).toEqual({ title: "Test 1", text: "Tekst 1" });
     for (const later of tour.slice(1)) expect(later.challenge).toBeNull();
@@ -97,7 +97,7 @@ describe("loadTour for Papasan", () => {
   it("spør om alle som har åpnet i mars, med to sifre i navnet", async () => {
     server.opened = new Set(["01", "02", "03"]);
     const tour = await loadTour("papasan", MARCH);
-    expect(server.gets.toSorted()).toEqual(["months/01", "months/02", "months/03"]);
+    expect(server.gets.toSorted()).toEqual(["months/00", "months/01", "months/02", "months/03"]);
     expect(tour.map((m) => m.challenge?.title ?? null).slice(0, 4)).toEqual(["Test 1", "Test 2", "Test 3", null]);
   });
 
@@ -278,6 +278,46 @@ describe("Hermans stempler i loadTour", () => {
   });
 });
 
+describe("lydprøven", () => {
+  const SOUNDCHECK = { title: "Test 0", text: "Tekst 0", opensAt: Timestamp.fromDate(opensAt(0)) };
+
+  it("står først når den er åpnet, og de tolv kommer etter", async () => {
+    server.months.set("00", SOUNDCHECK);
+    server.opened = new Set(["00", "01"]);
+    for (const role of ["papasan", "herman", "mor", "minstemann"] as const) {
+      const tour = await loadTour(role, EVE);
+      expect(tour.map(({ n }) => n), role).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(tour[0].challenge?.title, role).toBe("Test 0");
+    }
+  });
+
+  it("er ikke med når den ikke finnes, eller når serveren nekter", async () => {
+    expect((await loadTour("herman", EVE)).map(({ n }) => n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    server.months.set("00", SOUNDCHECK);
+    expect((await loadTour("papasan", EVE))[0].n).toBe(1);
+  });
+
+  it("det spørres ikke om den før julaften", async () => {
+    await loadTour("papasan", new Date("2026-12-23T22:59:59Z"));
+    expect(server.gets).toEqual([]);
+  });
+
+  it("beviset, stempelet og prøven hører til den, selv om nummeret er null", async () => {
+    server.proofsOn = true;
+    server.months.set("00", SOUNDCHECK);
+    server.opened = new Set(["00", "01"]);
+    const changedAt = new Date("2027-01-21T10:00:00.000Z");
+    const fields = { deliveredAt: Timestamp.fromDate(DELIVERED), shared: true };
+    server.trialProofs.set("00", fields);
+    expect((await loadTour("papasan", EVE, true))[0].proof).toEqual({ deliveredAt: DELIVERED, shared: true, trial: true });
+    server.proofs.set("00", { ...fields, changedAt: Timestamp.fromDate(changedAt) });
+    server.reactions.set("00", { stamp: "raatt", comment: "", stampedAt: Timestamp.fromDate(changedAt) });
+    const [first] = await loadTour("herman", EVE);
+    expect(first.proof).toEqual({ deliveredAt: DELIVERED, shared: true, changedAt });
+    expect(first.reaction?.stamp).toBe("raatt");
+  });
+});
+
 describe("loadTour med trial: Herman ser det Papasan ser", () => {
   const STAMPED = new Date("2027-02-03T09:15:00.000Z");
   const TRIED = new Date("2027-02-05T10:00:00.000Z");
@@ -295,7 +335,7 @@ describe("loadTour med trial: Herman ser det Papasan ser", () => {
       server.gets = [];
       server.lists = [];
       const tour = await loadTour(role, MARCH, true);
-      expect(server.gets.toSorted(), role).toEqual(["months/01", "months/02", "months/03"]);
+      expect(server.gets.toSorted(), role).toEqual(["months/00", "months/01", "months/02", "months/03"]);
       expect(server.lists.toSorted(), role).toEqual(["proofs", "reactions", "trialProofs"]);
       expect(tour.map((m) => m.challenge?.title ?? null).slice(0, 4), role).toEqual(["Test 1", "Test 2", "Test 3", null]);
     }

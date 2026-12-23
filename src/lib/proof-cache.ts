@@ -1,11 +1,10 @@
 /* Innholdet i bevisene, lest én gang og delt mellom radene og billetten. Radene på plakaten og
    i arkivet trenger det lille bildet, og billetten trenger hele beviset. Begge ligger i samme
    dokument, så det leses én gang for hver levering.
-   Bare et bevis vi faktisk fikk, tas vare på. Innholdet i et bevis kan ikke endres etter at det
-   er levert (firestore.rules), så det kan bli stående. Men et bevis kan tas bort for hånd i
-   Firebase-konsollen, og måneden kan leveres på nytt. Derfor hører det lageret har, til én
-   levering: den som spør, sier når beviset ble levert (deliveredAt, fra turnéen), og det som
-   ble lest for en annen levering av samme måned, gis aldri ut.
+   Bare et bevis vi faktisk fikk, tas vare på. Papasan kan endre beviset, eller ta det bort og
+   levere på nytt. Derfor hører det lageret har, til én utgave av beviset: den som spør, sier når
+   det ble levert eller endret sist (deliveredAt her, editionOf i poster.ts), og det som ble lest
+   for en annen utgave av samme måned, gis aldri ut.
    Et nei, et dokument som mangler og en lesing som ikke nådde fram, tas aldri vare på. Da
    spørres det på nytt neste gang noen ber om det, så en levering eller en deling aldri blir
    stående med et gammelt svar.

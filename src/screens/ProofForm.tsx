@@ -14,17 +14,20 @@ const REFUSALS: Readonly<Record<Refusal, string>> = {
 
 /** Der Papasan leverer beviset: bilder eller video, noen ord, og hvem som får se det.
     Mens det lastes opp, står opplastingen der skjemaet sto.
+    Endrer han et bevis som er levert, er det det samme skjemaet, og AVBRYT er veien ut.
+    arrived: skjemaet kom mens billetten sto åpen, og fokus går hit.
     Det han har valgt og skrevet, og selve leveringen, ligger på skranken (ProofDesk) og ikke
     her. Blir billetten borte, er ingenting tapt og ingenting stoppet, og skjemaet står som
     han forlot det når den åpnes igjen. */
-export default function ProofForm({ n }: { n: number }) {
-  const { state, edit, send, cancel } = useProofForm(n);
+export default function ProofForm({ n, arrived }: { n: number; arrived: boolean }) {
+  const { state, edit, send, cancel, leave } = useProofForm(n);
   /* Er opplastingen av, kan han fylle ut skjemaet, men ikke levere. Det står øverst. */
   const { proofs } = useTour();
   const id = useId();
   const picker = useRef<HTMLInputElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const submit = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const uploadHeading = useRef<HTMLHeadingElement>(null);
 
   const uploading = isUploading(state);
@@ -60,12 +63,21 @@ export default function ProofForm({ n }: { n: number }) {
     wasUploading.current = uploading;
   }, [uploading]);
 
+  /* Knappen han trykket på (ENDRE eller FJERN) er borte. */
+  const [came] = useState(arrived);
+  useEffect(() => {
+    if (came) heading.current?.focus();
+  }, [came]);
+
   const filesId = `${id}-filer`;
   const textId = `${id}-tekst`;
   const whoId = `${id}-hvem`;
   const whoLineId = `${id}-hvem-linje`;
   const alertId = `${id}-kontakt`;
   const laterId = `${id}-senere`;
+  const awayId = `${id}-nektet`;
+  /* Linja som hører til knappen: hvorfor den er av, eller hva som skjedde sist. */
+  const about = !proofs ? laterId : state.noContact ? alertId : state.turnedAway ? awayId : undefined;
 
   return (
     <div className="proof-form">
@@ -85,7 +97,7 @@ export default function ProofForm({ n }: { n: number }) {
       ) : (
         <>
           <div className="field">
-            <h3 className="stub-heading" id={filesId}>
+            <h3 className="stub-heading" id={filesId} tabIndex={-1} ref={heading}>
               BILDER ELLER VIDEO
             </h3>
             <ChosenFiles
@@ -165,18 +177,28 @@ export default function ProofForm({ n }: { n: number }) {
 
       <div className="act">
         <NoContactLine id={alertId} shown={state.noContact} />
-        {/* Én knapp som blir stående. Etter et forsøk uten kontakt heter den PRØV IGJEN og
+        {/* Sier serveren nei, hentes turnéen på nytt. Er måneden levert likevel, kommer beviset
+            fram. Ellers står skjemaet her, og først da sier linja det. */}
+        <p className="alert" role="alert" id={awayId}>
+          {state.turnedAway && "Beviset ble ikke levert."}
+        </p>
+        {/* Én knapp som blir stående. Etter et forsøk som ikke gikk, heter den PRØV IGJEN og
             leverer på nytt, til han endrer noe i skjemaet. */}
         {!uploading && (
           <button
             ref={submit}
             type="button"
             className="button"
-            aria-describedby={!proofs ? laterId : state.noContact ? alertId : undefined}
+            aria-describedby={about}
             disabled={!proofs || !canDeliver(state)}
             onClick={send}
           >
-            {state.noContact ? "PRØV IGJEN" : "LEVER BEVISET"}
+            {state.noContact || state.turnedAway ? "PRØV IGJEN" : "LEVER BEVISET"}
+          </button>
+        )}
+        {!uploading && state.before && (
+          <button type="button" className="button button--line" onClick={leave}>
+            AVBRYT
           </button>
         )}
       </div>

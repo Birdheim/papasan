@@ -8,9 +8,9 @@ import { STAMPS, type Challenge, type ProofContent, type ProofFile, type ProofSt
 
 type Fields = Record<string, unknown> | undefined;
 
-const NUMBER_BY_ID = new Map(Array.from({ length: 12 }, (_, i) => [two(i + 1), i + 1]));
+const NUMBER_BY_ID = new Map(Array.from({ length: 13 }, (_, n) => [two(n), n]));
 
-/** "03" gir 3. Alt annet enn "01" til "12" gir null. */
+/** "03" gir 3, og "00" er lydprøven. Alt annet enn "00" til "12" gir null. */
 export function monthFromId(id: string): number | null {
   return NUMBER_BY_ID.get(id) ?? null;
 }
@@ -27,7 +27,9 @@ export function challengeFrom(data: Fields): Challenge | null {
 /** proofs/{01..12}. Uten tidspunktet det ble levert, er det ikke levert. */
 export function proofFrom(data: Fields): ProofStatus | null {
   if (!data || !(data.deliveredAt instanceof Timestamp)) return null;
-  return { deliveredAt: data.deliveredAt.toDate(), shared: data.shared === true };
+  const proof: ProofStatus = { deliveredAt: data.deliveredAt.toDate(), shared: data.shared === true };
+  if (data.changedAt instanceof Timestamp) proof.changedAt = data.changedAt.toDate();
+  return proof;
 }
 
 /** Én fil i lista. Uten sti, type og størrelse kan den ikke vises, og da er den ikke med. */

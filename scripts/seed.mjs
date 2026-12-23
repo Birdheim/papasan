@@ -1,4 +1,5 @@
-/* Legger utfordringene inn i det ekte prosjektet: months/{01..12} i Firestore.
+/* Legger utfordringene inn i det ekte prosjektet: months/{01..12} i Firestore, og lydprøven i
+   months/00.
 
    Utfordringene står i challenges.local.json i rota av prosjektet. Git ser ikke den fila.
    Formen står i challenges.example.json. Fila kan ha noen av månedene eller alle; måneder

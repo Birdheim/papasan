@@ -4,10 +4,13 @@
    - sending: opplastingen går. Skjemaet er byttet ut, men alt han valgte ligger her ennå.
    - done: alt er sendt og beviset er skrevet. Siden venter på at turnéen hentes på nytt.
    Avbryter han, eller svikter nettet, er han tilbake i skjemaet med alt som det var.
+   Det samme skjemaet brukes når han endrer et bevis som er levert. Da begynner det med det som er
+   der fra før (before), og filene er både de som alt er lastet opp, og nye.
    Skjemaet for hver måned ligger på skranken (proof-desk.ts), ikke i billetten, så det står
    som han forlot det når billetten lukkes og åpnes igjen. */
 
 import { clip } from "./clip";
+import type { ProofContent } from "../types";
 import { FILES_MAX, percent, type Refusal } from "./proof-files";
 
 /** Så lang kan teksten være. Reglene for proofContents nekter lengre. */
@@ -17,6 +20,10 @@ export const TEXT_MAX = 2000;
 export type FormFile = { id: string; size: number };
 
 export type FormState<F extends FormFile> = {
+  /** Beviset slik det var da han trykket ENDRE, eller null når måneden ikke er levert. */
+  before: ProofContent | null;
+  /** Hvilken utgave av beviset det var (versionOf i poster.ts). */
+  version: string | null;
   files: F[];
   text: string;
   /** HELE FAMMEN er valgt fra start. */
@@ -29,7 +36,15 @@ export type FormState<F extends FormFile> = {
   progress: { sent: number; total: number };
   /** Forrige forsøk fikk ikke kontakt, og han har ikke endret noe siden. */
   noContact: boolean;
+  /** Serveren sa nei til forrige forsøk, og turnéen hentes på nytt. Er måneden levert likevel
+      (et tidligere forsøk kom fram, eller han leverte fra en annen telefon), er alt i orden. */
+  asking: boolean;
+  /** Turnéen har svart, og beviset er ikke der: forrige forsøk ble ikke noe av. */
+  turnedAway: boolean;
 };
+
+/** Ingen linje om forrige forsøk. */
+const QUIET = { noContact: false, asking: false, turnedAway: false } as const;
 
 export type FormAction<F extends FormFile> =
   | { type: "picked"; files: F[]; refused: Refusal[] }
@@ -42,11 +57,13 @@ export type FormAction<F extends FormFile> =
   | { type: "failed" }
   | { type: "refused" }
   | { type: "delivered" }
-  /** Turnéen er hentet på nytt etter leveringen, og beviset er ikke der. */
+  /** Turnéen er hentet på nytt, og det er ikke noe bevis for måneden. */
   | { type: "missing" };
 
 export function emptyForm<F extends FormFile>(): FormState<F> {
   return {
+    before: null,
+    version: null,
     files: [],
     text: "",
     shared: true,
@@ -54,7 +71,7 @@ export function emptyForm<F extends FormFile>(): FormState<F> {
     picks: 0,
     phase: "form",
     progress: { sent: 0, total: 0 },
-    noContact: false,
+    ...QUIET,
   };
 }
 
@@ -86,14 +103,16 @@ export function shownRefusals(state: FormState<FormFile>, picksAtOpen: number): 
   return state.picks === picksAtOpen ? [] : state.refused;
 }
 
-/** Tallet som står på skjermen under opplastingen. Når beviset er skrevet, står det 100. */
+/** Tallet som står på skjermen under opplastingen. Når beviset er skrevet, står det 100, og også når
+    det ikke er noe å laste opp: han endrer bare teksten, eller tar bort et bilde. */
 export function shownPercent(state: FormState<FormFile>): number {
-  return state.phase === "done" ? 100 : percent(state.progress);
+  const nothing = state.before != null && state.progress.total === 0;
+  return state.phase === "done" || nothing ? 100 : percent(state.progress);
 }
 
 /** Det som skjer med skjemaet. Noe som kommer i feil fase, endrer ingenting: et sent svar fra
     en avbrutt opplasting skal ikke røre skjemaet. Endrer han noe etter et mislykket forsøk,
-    forsvinner linja om at vi ikke fikk kontakt. */
+    forsvinner linja om hva som gikk galt. */
 export function formReducer<F extends FormFile>(state: FormState<F>, action: FormAction<F>): FormState<F> {
   if (state.phase === "form") {
     switch (action.type) {
@@ -105,23 +124,25 @@ export function formReducer<F extends FormFile>(state: FormState<F>, action: For
           files: added.length > 0 ? [...state.files, ...added] : state.files,
           refused: action.refused,
           picks: state.picks + 1,
-          noContact: added.length > 0 ? false : state.noContact,
+          ...(added.length > 0 ? QUIET : null),
         };
       }
       case "removed": {
         const files = state.files.filter((file) => file.id !== action.id);
         if (files.length === state.files.length) return state;
-        return { ...state, files, noContact: false };
+        return { ...state, files, ...QUIET };
       }
       case "text":
-        return { ...state, text: clip(action.text, TEXT_MAX), noContact: false };
+        return { ...state, text: clip(action.text, TEXT_MAX), ...QUIET };
       case "shared":
-        return { ...state, shared: action.shared, noContact: false };
+        return { ...state, shared: action.shared, ...QUIET };
       case "send": {
         if (!canDeliver(state)) return state;
         const total = state.files.reduce((sum, file) => sum + file.size, 0);
-        return { ...state, phase: "sending", progress: { sent: 0, total }, refused: [], noContact: false };
+        return { ...state, phase: "sending", progress: { sent: 0, total }, refused: [], ...QUIET };
       }
+      case "missing":
+        return state.asking ? { ...state, asking: false, turnedAway: true } : state;
       default:
         return state;
     }
@@ -131,8 +152,9 @@ export function formReducer<F extends FormFile>(state: FormState<F>, action: For
       case "progress":
         return { ...state, progress: { sent: action.sent, total: action.total } };
       case "cancelled":
-      case "refused":
         return { ...state, phase: "form" };
+      case "refused":
+        return { ...state, phase: "form", asking: true };
       case "failed":
         return { ...state, phase: "form", noContact: true };
       case "delivered":

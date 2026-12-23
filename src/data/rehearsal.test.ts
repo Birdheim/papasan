@@ -43,7 +43,7 @@ vi.mock("firebase/firestore/lite", async (original) => {
 const EVE = new Date("2026-12-24T12:00:00Z");
 const picture = () => new File(["12345678"], "privat-navn.jpg", { type: "image/jpeg" });
 const input = () => ({ files: [picture()], text: "Det gikk fint", shared: false });
-const january = async (trial = true) => (await loadTour("papasan", EVE, trial))[0];
+const january = async (trial = true) => (await loadTour("papasan", EVE, trial)).find(({ n }) => n === 1)!;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -102,6 +102,6 @@ describe("en prøve med opplastingen av", () => {
     expect(server.asked).toEqual([]);
     expect((await january(false)).proof).toBeNull();
     await january();
-    expect(new Set(server.asked)).toEqual(new Set(["months/01", "proofs"]));
+    expect(new Set(server.asked)).toEqual(new Set(["months/00", "months/01", "proofs"]));
   });
 });

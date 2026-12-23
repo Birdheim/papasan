@@ -1,5 +1,6 @@
 /* Talongen: det som står under utfordringen på en åpen billett, etter hvem som ser på.
-   - Papasan leverer beviset, ser sitt eget hele tiden, og kan dele det senere.
+   - Papasan leverer beviset, ser sitt eget hele tiden, og kan dele det senere, endre det og ta det
+     bort. Januar kan han lese fra julaften, men ikke levere før januar er her (waits).
    - Herman, mor og minstemann ser beviset først når det er delt. Før det ser de bare GJORT.
    - Herman stempler et delt bevis.
    - Ser Herman siden slik Papasan ser den, er prøvebeviset hans som Papasans eget, og Papasans
@@ -12,6 +13,8 @@ import type { Role, TourMonth } from "../types";
 export type StubParts = {
   /** Skjemaet der Papasan leverer beviset. */
   form: boolean;
+  /** Linja om når han kan levere, der skjemaet kommer. Bare Papasan. */
+  waits: boolean;
   /** Linja om hvem som ser beviset, og knappen for å dele. Bare Papasan. */
   sharing: "shared" | "private" | null;
   /** Selve beviset: bilder, video og tekst. */
@@ -20,10 +23,23 @@ export type StubParts = {
   reaction: boolean;
   /** Skjemaet der Herman stempler. */
   stampForm: boolean;
+  /** Knappene for å endre beviset og ta det bort. Bare Papasan. */
+  change: boolean;
 };
 
-/** Delene talongen har for denne måneden og denne gjesten, eller null når den ikke har noen. */
-export function stubParts(month: TourMonth, role: Role, proofs: boolean): StubParts | null {
+const NOTHING: StubParts = {
+  form: false,
+  waits: false,
+  sharing: null,
+  content: false,
+  reaction: false,
+  stampForm: false,
+  change: false,
+};
+
+/** Delene talongen har for denne måneden og denne gjesten, eller null når den ikke har noen.
+    waits: måneden er åpen, men kan ikke leveres ennå. */
+export function stubParts(month: TourMonth, role: Role, proofs: boolean, waits = false): StubParts | null {
   /* Uten utfordringen er billetten låst, og da er det ingenting under den. */
   if (month.challenge == null) return null;
 
@@ -32,18 +48,12 @@ export function stubParts(month: TourMonth, role: Role, proofs: boolean): StubPa
 
   if (proof == null) {
     if (role !== "papasan") return null;
-    return { form: true, sharing: null, content: false, reaction: false, stampForm: false };
+    return waits ? { ...NOTHING, waits } : { ...NOTHING, form: true };
   }
   if (!proofs || proof.hidden) return null;
   if (role === "papasan") {
-    return {
-      form: false,
-      sharing: proof.shared ? "shared" : "private",
-      content: true,
-      reaction: stamped,
-      stampForm: false,
-    };
+    return { ...NOTHING, sharing: proof.shared ? "shared" : "private", content: true, reaction: stamped, change: true };
   }
   if (!proof.shared) return null;
-  return { form: false, sharing: null, content: true, reaction: stamped, stampForm: role === "herman" };
+  return { ...NOTHING, content: true, reaction: stamped, stampForm: role === "herman" };
 }

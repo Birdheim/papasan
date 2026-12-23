@@ -289,7 +289,7 @@ export default function Stage({ phase, onPhase, who, months: ready, covered, rep
       mine.pull(hurried.current ? 0 : TAPE_HOLD_MS, () => {
         if (slab.current === mine) slab.current = null;
       });
-      if (!replay) markTapeOff(current);
+      if (!replay) markTapeOff(mine.last);
     });
     return () => {
       off();

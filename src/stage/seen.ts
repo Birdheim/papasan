@@ -26,8 +26,8 @@ export const markArrived = () => write(ARRIVED, "1");
 /** Han logget ut. Neste gang begynner siden ved døra. */
 export const forgetArrival = () => write(ARRIVED, "0");
 
-/** Er teipen tatt av måned n før? */
-export const tapeIsOff = (n: number) => read(TAPE) === String(n);
+/** Er teipen tatt av måned n, eller en senere, før? */
+export const tapeIsOff = (n: number) => Number(read(TAPE) ?? -1) >= n;
 export const markTapeOff = (n: number) => write(TAPE, String(n));
 
 /** Vil han ha lite bevegelse? Da står alt bare der. */

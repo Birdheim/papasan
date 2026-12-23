@@ -43,11 +43,21 @@ describe("stubParts med bryteren på", () => {
   it("åpen måned uten bevis: Papasan får skjemaet, og ikke noe annet", () => {
     expect(stubParts(month(), "papasan", true)).toEqual({
       form: true,
+      waits: false,
       sharing: null,
       content: false,
       reaction: false,
       stampForm: false,
+      change: false,
     });
+  });
+
+  it("åpen måned som ikke kan leveres ennå: Papasan får linja om når, og ikke noe skjema", () => {
+    const parts = stubParts(month(), "papasan", true, true);
+    expect(parts).toMatchObject({ waits: true, form: false, content: false, change: false });
+    for (const role of others) expect(stubParts(month(), role, true, true)).toBeNull();
+    /* Er det levert likevel, vises beviset som ellers. */
+    expect(stubParts(month(shared), "papasan", true, true)).toEqual(stubParts(month(shared), "papasan", true));
   });
 
   it("åpen måned uten bevis: de andre får ingenting", () => {
@@ -57,27 +67,33 @@ describe("stubParts med bryteren på", () => {
   it("Papasan, levert men ikke delt: beviset sitt, og knappen for å dele", () => {
     expect(stubParts(month(unshared), "papasan", true)).toEqual({
       form: false,
+      waits: false,
       sharing: "private",
       content: true,
       reaction: false,
       stampForm: false,
+      change: true,
     });
   });
 
   it("Papasan, delt: beviset sitt og at det er delt, og stempelet når det finnes", () => {
     expect(stubParts(month(shared), "papasan", true)).toEqual({
       form: false,
+      waits: false,
       sharing: "shared",
       content: true,
       reaction: false,
       stampForm: false,
+      change: true,
     });
     expect(stubParts(month(shared, reaction), "papasan", true)).toEqual({
       form: false,
+      waits: false,
       sharing: "shared",
       content: true,
       reaction: true,
       stampForm: false,
+      change: true,
     });
   });
 
@@ -89,10 +105,12 @@ describe("stubParts med bryteren på", () => {
     for (const role of audience) {
       expect(stubParts(month(shared), role, true)).toEqual({
         form: false,
+        waits: false,
         sharing: null,
         content: true,
         reaction: false,
         stampForm: false,
+        change: false,
       });
       expect(stubParts(month(shared, reaction), role, true)?.reaction).toBe(true);
     }
@@ -101,17 +119,21 @@ describe("stubParts med bryteren på", () => {
   it("delt: Herman ser beviset og får stemple, første gang og på nytt", () => {
     expect(stubParts(month(shared), "herman", true)).toEqual({
       form: false,
+      waits: false,
       sharing: null,
       content: true,
       reaction: false,
       stampForm: true,
+      change: false,
     });
     expect(stubParts(month(shared, reaction), "herman", true)).toEqual({
       form: false,
+      waits: false,
       sharing: null,
       content: true,
       reaction: true,
       stampForm: true,
+      change: false,
     });
   });
 
@@ -123,6 +145,7 @@ describe("stubParts med bryteren på", () => {
         if (role !== "papasan") {
           expect(parts?.form ?? false).toBe(false);
           expect(parts?.sharing ?? null).toBeNull();
+          expect(parts?.change ?? false).toBe(false);
         }
         if (role !== "herman") expect(parts?.stampForm ?? false).toBe(false);
       }

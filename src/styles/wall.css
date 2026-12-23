@@ -122,11 +122,32 @@ html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-orig
 .notice:empty{position:absolute;margin:0;padding:0}
 :where(.button,.close,.remove,.add,.option input,.proof-files video):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
 
+/* ---------- Hilsenen på teip, bare på arket ved døra ---------- */
+.greeting{display:none}
+html[data-screen="door"] .greeting{
+  position:absolute;z-index:2;left:-4px;right:-4px;top:43%;
+  display:block;height:76px;margin:0;
+  transform:rotate(-7deg);
+  filter:drop-shadow(0 3px 3px rgba(0,0,0,.6));
+}
+/* Teipen rulles ut fra venstre: vinduet (i) flytter seg mot høyre og teipen (b) like langt tilbake. */
+.greeting i{position:absolute;inset:0;overflow:hidden}
+.greeting b{
+  position:absolute;inset:0;
+  display:flex;align-items:center;justify-content:center;
+  background:url(../assets/print/tape.png) -211px 0 / auto 100% repeat-x;
+  clip-path:polygon(0 0,calc(100% - 5px) 0,100% 22%,calc(100% - 4px) 51%,100% 78%,calc(100% - 7px) 100%,4px 100%,0 71%,5px 38%);
+  color:var(--black);
+  /* 7,1 em er bredden av hilsenen, og 20 px er de revne endene. På de smaleste telefonene blir den mindre. */
+  font:400 min(48px,calc((var(--sheet) - 12px) / 7.1))/1 "Permanent Marker",Anton,var(--reserve);
+  text-transform:uppercase;white-space:nowrap;
+}
+
 /* ---------- En ny måned: teipen tas av ---------- */
 /* Bitene lages i src/stage/tape.ts og ligger over det røde navnet.
    Hver bit dras av fra venstre: vinduet (i) flytter seg mot høyre og teipen (b) like langt tilbake, så det
    som er igjen av biten, ligger stille. Bare transform beveger seg. */
-.row--now .row-inner{position:relative}
+.row--now .row-inner,.row--waits .row-inner{position:relative}
 .tape-off{position:absolute;left:-7px;right:-7px;z-index:3;display:block;pointer-events:none}
 .tape-off .pull{
   position:relative;display:block;height:var(--tape);

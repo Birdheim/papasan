@@ -128,13 +128,13 @@ export type Size = {
 
 /** Legger ut de åpne månedene som ikke er hovednavnet. ratio er bredden av navnet delt på
     høyden av bokstavene. To spilte navn deler linje når begge får plass, og da er de like
-    store. Et åpent navn deler aldri. */
-export function layOut(names: readonly { ratio: number; open: boolean }[]): Size[] {
+    store. Et åpent navn deler aldri, og det gjør heller ikke et bredt (LineupRow.wide). */
+export function layOut(names: readonly { ratio: number; open: boolean; wide?: boolean }[]): Size[] {
   const sizes: Size[] = [];
   while (sizes.length < names.length) {
     const name = names[sizes.length];
     const next = names[sizes.length + 1];
-    if (!name.open && next && !next.open) {
+    if (!name.open && !name.wide && next && !next.open && !next.wide) {
       const s = pairSize(name.ratio, next.ratio);
       if (s >= 1) {
         sizes.push({ s, alone: false }, { s, alone: false });
@@ -180,6 +180,8 @@ export type LineupRow = {
   /** null når vi ikke har navnet. */
   title: string | null;
   face: FaceKey;
+  /** Ordet over navnet står helt ut (LYDPRØVE, ikke tre bokstaver), så raden har linja alene. */
+  wide?: boolean;
 };
 
 export type Placed = {
@@ -203,7 +205,7 @@ export function lineup(rows: readonly LineupRow[]): Lineup {
   let coming = 0;
   let lead: number | null = null;
   const placed: Placed[] = [];
-  const names: { at: number; fit: Fit; ratio: number; open: boolean }[] = [];
+  const names: { at: number; fit: Fit; ratio: number; open: boolean; wide?: boolean }[] = [];
   rows.forEach((row, at) => {
     const tier = row.state === "coming" ? tiers[coming++] : null;
     placed.push({ setting: null, tier });
@@ -215,7 +217,7 @@ export function lineup(rows: readonly LineupRow[]): Lineup {
       return;
     }
     const fit = fitName(row.title, row.face);
-    names.push({ at, fit, ratio: fit.em / FACES[fit.face].cap, open: row.state === "open" || tier === 1 });
+    names.push({ at, fit, ratio: fit.em / FACES[fit.face].cap, open: row.state === "open" || tier === 1, wide: row.wide });
   });
   layOut(names).forEach((size, i) => {
     placed[names[i].at].setting = setting(names[i].fit, size);

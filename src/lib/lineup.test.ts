@@ -42,6 +42,13 @@ describe("de andre navnene", () => {
     expect(fit.em).toBeCloseTo(em, 2);
   });
 
+  it("lydprøven deler aldri linje, og stjeler ikke plassen til den neste", () => {
+    const name = (ratio: number) => ({ ratio, open: false });
+    const sizes = layOut([{ ...name(5), wide: true }, name(5), name(5)]);
+    expect(sizes.map(({ alone }) => alone)).toEqual([true, false, false]);
+    expect(layOut([name(5), { ...name(5), wide: true }]).map(({ alone }) => alone)).toEqual([true, true]);
+  });
+
   it("to spilte deler linje når begge får plass, og et åpent navn står alene", () => {
     const name = (ratio: number, open = false) => ({ ratio, open });
     const sizes = layOut([name(5), name(6), name(12), name(4, true), name(4), name(9)]);

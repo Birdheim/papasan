@@ -1,18 +1,41 @@
 /* Teipen over navnet på en ny måned. Den ligger der når han kommer bort til plakaten, og dras av
-   mens han ser på: én gang per måned. */
+   mens han ser på: én gang per måned. På julaften er det to nye navn: først tas teipen av lydprøven,
+   og så av januar. */
 
 const PULL_MS = 600;
 const STRIP_MS = 240;
+/* Fra teipen er av det ene navnet, til den tas av det neste. */
+const NEXT_MS = 260;
 
 export type Slab = {
   /** Drar av bitene, den øverste først. done kalles når den siste er av. */
   pull: (hold: number, done: () => void) => void;
   remove: () => void;
+  /** Den siste måneden det ligger teip over. */
+  last: number;
 };
 
-/** Legger teip over det røde navnet. null når det ikke er noe rødt navn på arket. */
+/** Legger teip over det røde navnet, og over januar når den ikke kan leveres ennå. null når det ikke
+    er noe rødt navn på arket. */
 export function layTape(sheet: HTMLElement): Slab | null {
-  const row = sheet.querySelector<HTMLElement>(".row--now");
+  const slabs = [".row--now", ".row--waits"].flatMap((name) => cover(sheet.querySelector<HTMLElement>(name)) ?? []);
+  if (slabs.length === 0 || !sheet.querySelector(".row--now")) {
+    for (const slab of slabs) slab.remove();
+    return null;
+  }
+  return {
+    last: Math.max(...slabs.map(({ last }) => last)),
+    remove: () => slabs.forEach((slab) => slab.remove()),
+    pull(hold, done) {
+      slabs.forEach((slab, i) => {
+        slab.pull(hold + i * (PULL_MS + NEXT_MS), i === slabs.length - 1 ? done : () => {});
+      });
+    },
+  };
+}
+
+/** Legger teip over navnet på én rad. */
+function cover(row: HTMLElement | null): Slab | null {
   const inner = row?.querySelector<HTMLElement>(".row-inner");
   const title = row?.querySelector<HTMLElement>(".row-title");
   if (!row || !inner || !title) return null;
@@ -30,7 +53,10 @@ export function layTape(sheet: HTMLElement): Slab | null {
   const slab = document.createElement("span");
   slab.className = "tape-off";
   slab.setAttribute("aria-hidden", "true");
-  slab.style.top = `${title.offsetTop - over - ((count - 1) * pitch + tape - height) / 2}px`;
+  /* Det som står over navnet (måneden eller dagen), skal synes hele tiden. */
+  const label = row.querySelector<HTMLElement>(".row-month");
+  const least = label ? label.offsetTop + label.offsetHeight + 1 : 0;
+  slab.style.top = `${Math.max(least, title.offsetTop - over - ((count - 1) * pitch + tape - height) / 2)}px`;
 
   /* Bitene slutter og heller som månedens egen teip (tallene per måned står i sheet.css). */
   const ends = [
@@ -64,6 +90,7 @@ export function layTape(sheet: HTMLElement): Slab | null {
 
   return {
     remove,
+    last: Number(row.dataset.m),
     pull(hold, done) {
       const step = (PULL_MS - STRIP_MS) / (count - 1);
       strips.forEach(({ pull, frame, strip }, k) => {

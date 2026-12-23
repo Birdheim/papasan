@@ -49,6 +49,7 @@ beforeAll(async () => {
     "months/06": { title: "Test juni", text: "Tekst juni" },
     "months/07": { title: "Test juli", text: "Tekst juli", opensAt: "2020-01-01T00:00:00.000Z" },
     "proofs/01": { deliveredAt: fromNow(-MINUTE), shared: false },
+    "proofContents/01": { text: "Tekst", files: [{ path: "proof/01/a", type: "image/png", size: 1 }], thumb: THUMB },
     "months/01/notater/a": { title: "Test notat", text: "Tekst notat", opensAt: fromNow(-HOUR) },
     "proofs/01/filer/a": { deliveredAt: fromNow(-MINUTE), shared: true },
     "annet/sted": { a: 1 },
@@ -71,8 +72,8 @@ function google(email: string, overrides: TokenOptions = {}): Db {
     .firestore();
 }
 
-/** Skrivingene ingen får gjøre, i alle samlingene. Januar er levert og ikke delt her, så det
-    eneste noen kunne skrevet, er at Papasan deler det. Det prøves i proof-rules.emu.ts. */
+/** Skrivingene ingen får gjøre, i alle samlingene. Januar er levert og ikke delt her. Det Papasan
+    kan gjøre med det (dele, endre og ta bort), prøves i proof-rules.emu.ts. */
 function everyWrite(db: Db): Promise<unknown>[] {
   const month = { title: "Test", text: "Tekst", opensAt: fromNow(-HOUR) };
   const proof = { deliveredAt: fromNow(0), shared: true };

@@ -4,16 +4,19 @@ import { now } from "../lib/clock";
 import { faceOf } from "../lib/faces";
 import { lineup } from "../lib/lineup";
 import { rowInput, rowMark, rowStates } from "../lib/poster";
+import { isBeforeTour, waitsAt } from "../lib/schedule";
+import { SOUNDCHECK } from "../lib/tour";
 import { loadFaces } from "../stage/faces";
 import { useTour } from "../tour/context";
 import type { Role, TourMonth } from "../types";
+import Greeting from "./Greeting";
 import Logo from "./Logo";
 import Row, { TapedRow } from "./Row";
 import { FROM_POSTER } from "./useClose";
 import { usePictures } from "./usePictures";
 
 type Props = {
-  /** De tolv månedene, eller null: da er alle navnene teipet over, som fra døra. */
+  /** Månedene, eller null: da er alle navnene teipet over, som fra døra. */
   months: TourMonth[] | null;
   ref?: Ref<HTMLElement>;
 };
@@ -21,8 +24,8 @@ type Props = {
 /* Størrelsen på de tolv teipede navnene fra døra: ett stort, ett mellomstort, og så mindre. */
 const DOOR_TIERS = [0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3];
 
-/** Plakaten: tolv navn, ett per måned, satt som på en festivalplakat. Måneden som gjelder nå,
-    står øverst og rød. En billett legger seg over når et navn åpnes. */
+/** Plakaten: tolv navn, ett per måned, satt som på en festivalplakat, og lydprøven foran dem.
+    Måneden som gjelder nå, står øverst og rød. En billett legger seg over når et navn åpnes. */
 export default function Poster({ months, ref }: Props) {
   const { role } = useTour();
   if (months == null || role == null) {
@@ -38,6 +41,7 @@ export default function Poster({ months, ref }: Props) {
             <TapedRow key={i} n={i + 1} tier={tier} />
           ))}
         </ol>
+        {isBeforeTour(now()) && <Greeting />}
       </main>
     );
   }
@@ -72,6 +76,7 @@ function Months({ months, role }: { months: TourMonth[]; role: Role }) {
           state: states[i],
           title: challenge?.title ?? null,
           face: faceOf(n, challenge?.typeface),
+          wide: n === SOUNDCHECK,
         })),
       ),
     /* states er en ny liste hver gang. key er det samme når innholdet er det. */
@@ -89,9 +94,10 @@ function Months({ months, role }: { months: TourMonth[]; role: Role }) {
     <ol className="rows" role="list" style={lead == null ? undefined : { ["--lead" as string]: lead.toFixed(4) }}>
       {order.map((i) => (
         <Row
-          key={i}
+          key={months[i].n}
           month={months[i]}
           state={states[i]}
+          waits={states[i] === "open" && waitsAt(months[i].n, clock)}
           mark={rowMark(states[i], months[i], role, proofs)}
           picture={pictures.get(months[i].n)}
           setting={placed[i].setting}

@@ -1,7 +1,7 @@
 import { collection, doc, getDoc, getDocs } from "firebase/firestore/lite";
 import { db, proofsOn } from "../firebase";
 import { isOpenAt } from "../lib/schedule";
-import { two } from "../lib/tour";
+import { SOUNDCHECK, two } from "../lib/tour";
 import type { Challenge, ProofStatus, Reaction, Role, TourMonth } from "../types";
 import { challengeFrom, monthFromId, proofFrom, reactionFrom } from "./parse";
 import { rehearsedProofs } from "./rehearsal";
@@ -13,9 +13,10 @@ import { REFUSED, ask } from "./server";
    måneden låst. Hermans stempler leses bare når bevis er slått på (proofsOn).
    Med trial er det Herman som ser siden slik Papasan ser den. Da er prøvebevisene hans med. */
 
-const NUMBERS = Array.from({ length: 12 }, (_, i) => i + 1);
+const NUMBERS = Array.from({ length: 13 }, (_, n) => n);
 
-/** Tolv måneder, n = 1..12 i rekkefølge. challenge er null der serveren ikke ga oss den,
+/** Tolv måneder, n = 1..12 i rekkefølge, og lydprøven (n = 0) først når vi får lese den. Får vi
+    ikke det, er den ikke med: plakaten har ingen teip som røper den. challenge er null der serveren ikke ga oss den,
     proof er null der ingenting er levert, og reaction er null der Herman ikke har stemplet.
     Kaster NoContactError når serveren ikke kan nås.
     trial er Herman som ser det Papasan ser: bare månedene som har åpnet, og prøvebeviset hans
@@ -27,7 +28,7 @@ export async function loadTour(role: Role, now: Date, trial = false): Promise<To
     proofsOn ? everyReaction() : new Map<number, Reaction>(),
     trial ? everyTrial() : new Map<number, ProofStatus>(),
   ]);
-  return NUMBERS.map((n) => {
+  return NUMBERS.filter((n) => n !== SOUNDCHECK || challenges.has(n)).map((n) => {
     const month: TourMonth = {
       n,
       challenge: challenges.get(n) ?? null,
@@ -54,7 +55,7 @@ async function everyChallenge(): Promise<Map<number, Challenge>> {
   for (const month of answer.docs) {
     const n = monthFromId(month.id);
     const challenge = challengeFrom(month.data());
-    if (n && challenge) found.set(n, challenge);
+    if (n != null && challenge) found.set(n, challenge);
   }
   return found;
 }
@@ -81,7 +82,7 @@ async function everyProof(name: "proofs" | "trialProofs"): Promise<Map<number, P
   for (const status of answer.docs) {
     const n = monthFromId(status.id);
     const proof = proofFrom(status.data());
-    if (n && proof) found.set(n, proof);
+    if (n != null && proof) found.set(n, proof);
   }
   return found;
 }
@@ -99,7 +100,7 @@ async function everyReaction(): Promise<Map<number, Reaction>> {
   for (const stamped of answer.docs) {
     const n = monthFromId(stamped.id);
     const reaction = reactionFrom(stamped.data());
-    if (n && reaction) found.set(n, reaction);
+    if (n != null && reaction) found.set(n, reaction);
   }
   return found;
 }

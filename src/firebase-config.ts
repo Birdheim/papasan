@@ -10,15 +10,8 @@ export const firebaseConfig = {
   appId: "1:311545859022:web:8c95364ac40f4e2809799f",
 };
 
-/* Bevis med bilder og video trenger Storage, og det har prosjektet ikke ennå. Fram til
-   bryteren står på, viser siden skjemaet for bevis til Papasan, men han kan ikke levere det, og det
-   leses ikke noe som har med bevisenes innhold å gjøre. Herman kan prøve alt likevel: prøvene
-   hans blir på telefonen (src/data/rehearsal.ts). Rekkefølgen når den skal på:
-   1. Slå på Storage i konsollen, i «production mode». «Test mode» står åpent for alle.
-   2. npm run deploy:storage-rules, og svar ja når den spør om Storage får lese Firestore.
-      Uten det ja-et nekter reglene alt.
-   3. npm run deploy:rules. Reglene som ligger ute, er eldre enn firestore.rules her: de kjenner
-      ikke det lille bildet i et bevis (thumb) og ikke Hermans prøver, og ville sagt nei til alle
-      leveringer.
-   4. Først da: true her, og i testen i src/firebase.test.ts. */
-export const uploadsLive = false;
+/* Kan bevis leveres og vises? Storage og begge regelfilene ble lagt ut 23. desember 2026. Står
+   bryteren av, ser Papasan skjemaet uten å kunne levere, det leses ikke noe som har med
+   bevisenes innhold å gjøre, og Hermans prøver blir på telefonen (src/data/rehearsal.ts).
+   Endres reglene, legges de ut med npm run deploy:storage-rules og npm run deploy:rules. */
+export const uploadsLive = true;

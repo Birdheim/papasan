@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore/lite";
 import type { UploadTask } from "firebase/storage";
 import { db, loadStorage, proofsOn, type StorageKit } from "../firebase";
+import { mediaKind } from "../lib/proof-files";
 import { isThumb, thumbOf } from "../lib/thumb";
 import { two } from "../lib/tour";
 import { NoContactError, type ProofContent, type ProofFile, type Stamp } from "../types";
@@ -8,7 +9,7 @@ import { proofContentFrom, proofFrom } from "./parse";
 import { forgetRehearsed, rehearse, rehearsedContent, shareRehearsed } from "./rehearsal";
 import { REFUSED, ask, codeOf, noContact } from "./server";
 
-/* Beviset: innholdet, filene, levering, deling og Hermans stempel.
+/* Beviset: innholdet, filene, levering, endring, deling, sletting og Hermans stempel.
    Filene ligger i Storage, på proof/{måned}/{tilfeldig navn}. Navnet på fila fra telefonen
    brukes aldri: det kan si noe privat. Storage hentes for seg (loadStorage), så denne fila
    kan lastes sammen med resten av siden uten å dra det med seg.
@@ -38,6 +39,10 @@ export class DeliveryRefused extends Error {}
    status og contents er samlingene i Firestore. */
 const REAL = { folder: "proof", status: "proofs", contents: "proofContents" } as const;
 const TRIAL = { folder: "trial", status: "trialProofs", contents: "trialProofContents" } as const;
+
+/** Det som er der fra før, når Papasan endrer et bevis: beviset slik det var, og filene i det han
+    beholder. */
+export type Before = { content: ProofContent; kept: ProofFile[] };
 
 function placeOf(trial: boolean): typeof REAL | typeof TRIAL {
   return trial ? TRIAL : REAL;
@@ -118,15 +123,33 @@ function remove(kit: StorageKit, path: string, waits: readonly number[]): void {
   });
 }
 
+const firstImage = <T extends { type: string }>(files: readonly T[]) => files.find((file) => mediaKind(file.type) === "image");
+
+/** Er det første bildet i beviset det samme som før? Da er det lille bildet også det. */
+function sameFront({ content, kept }: Before): boolean {
+  const front = firstImage(kept);
+  return front != null && front.path === firstImage(content.files)?.path;
+}
+
+/** Er beviset på serveren det samme som han begynte å endre? */
+function sameContent(now: ProofContent | null, then: ProofContent): boolean {
+  const paths = ({ files }: ProofContent) => files.map(({ path }) => path).join();
+  return now != null && now.text === then.text && paths(now) === paths(then);
+}
+
 /** Laster opp filene og skriver beviset. onProgress kalles underveis.
     Filene lastes opp én om gangen. Til slutt skrives innholdet og selve leveringen i samme
     omgang, så det aldri finnes det ene uten det andre.
     Det lille bildet til plakaten (thumb) lages her, av det første bildet. makeThumb er til
     testene, som ikke har noe lerret å tegne på.
+    before er beviset som er der fra før, når han endrer det. Da er files bare de nye filene.
+    Beviset skrives om når de er oppe, og filene han tok bort, slettes etter det. Svikter noe,
+    står beviset som det var. Det lille bildet er alltid av det første bildet i beviset. Tok han
+    bort det, kommer de nye filene først: et bilde som er lastet opp, kan ikke tegnes om her.
     trial leverer et prøvebevis. Alt går likt for seg, bare stedene er andre. */
 export function deliver(
   n: number,
-  input: { files: File[]; text: string; shared: boolean },
+  input: { files: File[]; text: string; shared: boolean; before?: Before },
   onProgress: (progress: DeliveryProgress) => void,
   makeThumb: (files: readonly File[]) => Promise<string> = thumbOf,
   trial = false,
@@ -134,6 +157,9 @@ export function deliver(
   if (trial && !proofsOn) return rehearse(n, input, onProgress, makeThumb, () => new DeliveryCancelled());
   const month = two(n);
   const place = placeOf(trial);
+  const { before } = input;
+  const kept = before?.kept ?? [];
+  const front = before != null && sameFront(before);
   const total = input.files.reduce((sum, file) => sum + file.size, 0);
   /* Stiene dette forsøket har begynt å laste opp til. */
   const started: string[] = [];
@@ -186,7 +212,8 @@ export function deliver(
   }
 
   async function run(): Promise<void> {
-    if (input.files.length < 1 || input.files.length > MOST_FILES || input.text.length > LONGEST_TEXT) {
+    const count = kept.length + input.files.length;
+    if (count < 1 || count > MOST_FILES || input.text.length > LONGEST_TEXT) {
       throw new DeliveryRefused();
     }
     report(0);
@@ -197,18 +224,20 @@ export function deliver(
     /* Det lille bildet lages mens filene lastes opp. Det trengs først når beviset skrives, og
        er som regel ferdig lenge før. Det rører verken framdriften, opplastingen eller
        opprydningen, og kan aldri felle leveringen: alt som går galt, gir et tomt bilde. */
-    const picture = new Promise<string>((resolve) => resolve(makeThumb(input.files))).catch(() => "");
+    const picture = new Promise<string>((resolve) =>
+      resolve(front ? (before.content.thumb ?? "") : makeThumb(input.files)),
+    ).catch(() => "");
     /* Lenger enn til da venter leveringen ikke på bildet. */
     const pictureDue = Date.now() + THUMB_WAIT_MS;
 
     const files: ProofFile[] = [];
-    let before = 0;
+    let uploaded = 0;
     page?.addEventListener("visibilitychange", onVisible);
     try {
       for (const file of input.files) {
         if (halted) throw halted;
         const path = `${place.folder}/${month}/${crypto.randomUUID()}`;
-        const base = before;
+        const base = uploaded;
         started.push(path);
         const task = sdk.uploadBytesResumable(sdk.ref(storage, path), file, { contentType: file.type });
         uploading = task;
@@ -225,8 +254,8 @@ export function deliver(
           uploading = null;
           unsubscribe();
         }
-        before += file.size;
-        report(before);
+        uploaded += file.size;
+        report(uploaded);
         files.push({ path, type: file.type, size: file.size });
       }
     } finally {
@@ -254,11 +283,27 @@ export function deliver(
        beviset. */
     const thumb = isThumb(made) ? made : "";
 
+    /* Beviset kan være endret eller tatt bort fra en annen telefon imens. Da kan filene han beholder,
+       være slettet, og det nyeste er det som skal stå. */
+    if (before) {
+      const now = await ask(() => getDoc(doc(db, place.contents, month)));
+      if (halted) throw halted;
+      if (now === REFUSED || !sameContent(proofContentFrom(now.data()), before.content)) throw new DeliveryRefused();
+    }
+
     writing = true;
     const batch = writeBatch(db);
-    batch.set(doc(db, place.contents, month), { text: input.text, files, thumb });
-    batch.set(doc(db, place.status, month), { deliveredAt: serverTimestamp(), shared: input.shared });
+    const all = front || firstImage(input.files) == null ? [...kept, ...files] : [...files, ...kept];
+    batch.set(doc(db, place.contents, month), { text: input.text, files: all, thumb });
+    const status = doc(db, place.status, month);
+    if (before == null) batch.set(status, { deliveredAt: serverTimestamp(), shared: input.shared });
+    else {
+      batch.update(status, { shared: input.shared, changedAt: serverTimestamp() });
+      /* Det finnes bare stempel på delte bevis. */
+      if (!input.shared && !trial) batch.delete(doc(db, "reactions", month));
+    }
     if ((await ask(() => batch.commit())) === REFUSED) throw new DeliveryRefused();
+    if (before) tidy(before.content.files.map(({ path }) => path).filter((path) => kept.every((file) => file.path !== path)));
   }
 
   /** Hva som gikk galt, sagt med de tre feilene den som leverer kjenner. */
@@ -320,6 +365,31 @@ export async function removeTrial(n: number): Promise<void> {
   batch.delete(content);
   batch.delete(doc(db, TRIAL.status, two(n)));
   await insist(() => batch.commit());
+}
+
+/* Stiene til filene i et bevis som er bedt tatt bort. Blir svaret fra serveren borte, kan beviset være
+   slettet likevel, og da står ikke stiene noe annet sted enn her når han prøver igjen. */
+const leaving = new Map<string, readonly string[]>();
+
+/** Papasan tar beviset bort: teksten, bildene og Hermans stempel. Måneden er som før han leverte.
+    Er det ikke noe der, er det som det skal. Kaster NoContactError når serveren ikke kan nås. Da er
+    det bare å kalle den igjen.
+    Dokumentene går først, i samme omgang: med dem er beviset borte for alle fire. Så slettes filene.
+    trial er prøvebeviset. */
+export async function removeProof(n: number, trial = false): Promise<void> {
+  if (trial) return removeTrial(n);
+  const month = two(n);
+  const content = doc(db, REAL.contents, month);
+  const found = proofContentFrom((await insist(() => getDoc(content))).data())?.files.map(({ path }) => path) ?? [];
+  const paths = [...new Set([...(leaving.get(month) ?? []), ...found])];
+  leaving.set(month, paths);
+  const batch = writeBatch(db);
+  batch.delete(content);
+  batch.delete(doc(db, REAL.status, month));
+  batch.delete(doc(db, "reactions", month));
+  await insist(() => batch.commit());
+  leaving.delete(month);
+  tidy(paths);
 }
 
 /** Sletter én fil, og sier fra når det ikke går. En fil som ikke finnes, er alt slettet. */

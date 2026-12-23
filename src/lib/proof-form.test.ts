@@ -210,11 +210,33 @@ describe("levering", () => {
     expect(state.refused).toEqual(["type"]);
   });
 
-  it("nektet av serveren: skjemaet tilbake med alt, uten noen linje", () => {
+  it("nektet av serveren: skjemaet tilbake med alt, og linja først når turnéen har svart uten bevis", () => {
     const state = after([{ type: "refused" }], sending());
     expect(state.phase).toBe("form");
     expect(state.files).toEqual([a, b]);
     expect(state.noContact).toBe(false);
+    expect(state.turnedAway).toBe(false);
+    expect(formReducer(state, { type: "missing" }).turnedAway).toBe(true);
+  });
+
+  it("linja om at det ikke ble levert, blir borte når han endrer noe eller prøver igjen", () => {
+    const away = after([{ type: "refused" }, { type: "missing" }], sending());
+    const next: FormAction<FormFile>[] = [
+      { type: "text", text: "Ny tekst" },
+      { type: "shared", shared: true },
+      { type: "removed", id: "a" },
+      picked({ id: "c", size: 1 }),
+      { type: "send" },
+    ];
+    for (const action of next) expect(formReducer(away, action).turnedAway, action.type).toBe(false);
+    expect(formReducer(away, { type: "picked", files: [], refused: ["type"] }).turnedAway).toBe(true);
+    /* Endrer han noe før turnéen har svart, kommer den ikke. */
+    const edited = after([{ type: "refused" }, { type: "text", text: "Ny" }, { type: "missing" }], sending());
+    expect(edited.turnedAway).toBe(false);
+    for (const type of ["failed", "cancelled"] as const) {
+      expect(after([{ type }, { type: "missing" }], sending()).turnedAway, type).toBe(false);
+    }
+    expect(after([{ type: "missing" }]).turnedAway).toBe(false);
   });
 
   it("levert: opplastingen står på 100 til turnéen er hentet på nytt", () => {

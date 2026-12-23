@@ -26,7 +26,7 @@ async function load(n: number, deliveredAt: Date, contents: ProofCache): Promise
     med plakaten. Mens det hentes, står det ingenting her. deliveredAt er når beviset ble
     levert (fra turnéen), og sier hvilken levering som skal vises. */
 export default function ProofView({ n, deliveredAt }: { n: number; deliveredAt: Date }) {
-  const { contents } = useTour();
+  const { contents, refresh } = useTour();
   /* Leveringen som tall. Hver gang turnéen er hentet på nytt, er datoen en ny, men tallet er
      det samme så lenge det er samme levering, og da hentes ikke beviset en gang til. */
   const delivery = deliveredAt.getTime();
@@ -42,13 +42,17 @@ export default function ProofView({ n, deliveredAt }: { n: number; deliveredAt: 
         if (wanted) setAnswer({ attempt, ok: true, shown });
       },
       () => {
-        if (wanted) setAnswer({ attempt, ok: false });
+        if (!wanted) return;
+        setAnswer({ attempt, ok: false });
+        /* Det trenger ikke være nettet: Papasan kan ha endret beviset eller tatt det bort mens
+           siden sto åpen. Da er det turnéen som er gammel. */
+        refresh();
       },
     );
     return () => {
       wanted = false;
     };
-  }, [n, delivery, attempt, contents]);
+  }, [n, delivery, attempt, contents, refresh]);
 
   /* Bare svaret på det siste forsøket teller. Før det har kommet, hentes beviset ennå. */
   const current = answer?.attempt === attempt ? answer : null;

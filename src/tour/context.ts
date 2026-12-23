@@ -28,6 +28,8 @@ export type TourValue = {
   /** Bytter mellom Hermans egen side og Papasans. Gjør ingenting for de andre. */
   setTrial: (on: boolean) => void;
   reload: () => void;
+  /** Som reload, men i det stille: får den ikke svar, står alt som det sto. */
+  refresh: () => void;
   contents: ProofCache;
 };
 

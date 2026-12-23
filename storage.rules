@@ -3,10 +3,12 @@ rules_version = '2';
 // Bildene og videoene i bevisene: proof/{måned}/{tilfeldig navn}. Filene i Hermans
 // prøvebevis ligger for seg selv, på trial/{måned}/{tilfeldig navn}.
 // Hvem som får lese, står i Firestore: rollen i guests, og om beviset er delt i proofs.
+// Storage må ha fått lov til å lese Firestore i prosjektet (rollen firestoreServiceAgent), ellers
+// blir svaret nei til alle. Utleggingen spør om det bare med --interactive når en KI kjører den.
 // En regel her får slå opp høyst to forskjellige dokumenter i Firestore. Slår den opp et
 // tredje, blir svaret nei. Derfor hentes rollen én gang (let), og derfor sjekkes det ikke
-// her at måneden har åpnet: det gjør reglene for proofs og trialProofs i firestore.rules, og
-// uten et dokument der er filene ikke en del av noe bevis.
+// her at måneden har åpnet: det gjør regelen for proofs i firestore.rules, og uten et dokument
+// der er filene ikke en del av noe bevis. Herman får prøve før måneden har åpnet.
 service firebase.storage {
   match /b/{bucket}/o {
     // Logget inn med Google, med en adresse Google har bekreftet. Som i firestore.rules.
@@ -26,16 +28,12 @@ service firebase.storage {
       return /databases/(default)/documents/proofs/$(month);
     }
 
-    // Dokument to for et prøvebevis.
-    function trialProofPath(month) {
-      return /databases/(default)/documents/trialProofs/$(month);
-    }
-
     // Kravene til en ny fil, de samme for Papasan og for Hermans prøvebevis: et bilde eller en
-    // video under 300 MB, til en av de tolv månedene, og aldri over en fil som ligger der.
+    // video under 300 MB, til en av de tolv månedene eller lydprøven (00), og aldri over en fil
+    // som ligger der.
     // Ingen oppslag.
     function isNewFile(month) {
-      return month.matches('0[1-9]|1[0-2]')
+      return month.matches('0[0-9]|1[0-2]')
         && request.resource.size < 300 * 1024 * 1024
         && request.resource.contentType.matches('image/.*|video/.*')
         && resource == null;
@@ -52,31 +50,19 @@ service firebase.storage {
       // Bare én fil om gangen. Ingen får liste opp hva som ligger her.
       allow get: if signedIn() && mayLook(month);
 
-      // Papasan laster opp bilder og video til en måned han ikke har levert ennå.
-      // Etter levering kommer det ikke flere filer, og en fil kan ikke skrives over.
-      allow create: if signedIn()
-        && role() == 'papasan'
-        && isNewFile(month)
-        && !firestore.exists(proofPath(month));
+      // Papasan laster opp bilder og video, både før levering og når han endrer beviset.
+      // En fil er ikke en del av beviset før den står i proofContents, og kan ikke skrives over.
+      allow create: if signedIn() && role() == 'papasan' && isNewFile(month);
 
-      // Opprydding etter en levering som ble avbrutt. Etter levering slettes ingenting.
-      allow delete: if signedIn()
-        && role() == 'papasan'
-        && !firestore.exists(proofPath(month));
+      // Opprydding etter en levering som ble avbrutt, og filer han tar bort fra beviset.
+      allow delete: if signedIn() && role() == 'papasan';
     }
 
     // Filene i Hermans prøvebevis. Bare han ser dem, laster dem opp og sletter dem.
     match /trial/{month}/{id} {
-      // Heller ikke her kan noen liste opp. Han får slette når som helst, også etter levering,
-      // så han kan prøve på nytt. Dokumenter: 1 (gjestelista).
+      // Heller ikke her kan noen liste opp. Dokumenter: 1 (gjestelista).
       allow get, delete: if signedIn() && role() == 'herman';
-
-      // Som når Papasan laster opp: ingen flere filer etter levering.
-      // Dokumenter: 2 (gjestelista og prøvebeviset).
-      allow create: if signedIn()
-        && role() == 'herman'
-        && isNewFile(month)
-        && !firestore.exists(trialProofPath(month));
+      allow create: if signedIn() && role() == 'herman' && isNewFile(month);
     }
 
     // Alt annet er stengt.

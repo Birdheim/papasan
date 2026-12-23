@@ -8,6 +8,7 @@ import {
   deliver,
   fileUrl,
   loadProofContent,
+  removeProof,
   removeTrial,
   shareProof,
   stampProof,
@@ -686,11 +687,120 @@ describe("hele gangen: levert som «bare jeg», så delt, så stemplet", () => {
     const tour = await loadTour("papasan", IN_MAY);
     expect(tour[0].proof?.shared).toBe(true);
     expect(tour[0].reaction).toMatchObject({ stamp: "godkjent", comment: "Kommentar" });
-    /* Etter levering kommer det ikke flere filer, og ingenting kan slettes. */
+    /* En levering nummer to blir nektet, og filene i den ryddes bort. */
     await expect(deliver(1, { files: [file(10, "image/png")], text: "", shared: true }, () => {}).done).rejects.toBeInstanceOf(
       DeliveryRefused,
     );
     await emptied("proof/01", [path]);
+  });
+});
+
+describe("ENDRE og FJERN: Papasan ombestemmer seg", () => {
+  const front = { type: "image/png" };
+
+  it("endrer beviset: beholder ett bilde, tar bort ett, legger til ett, og dagen det ble levert, står", async () => {
+    await signIn(PAPASAN);
+    await deliver(1, { files: [file(100, front.type, 1), file(200, "video/mp4", 2)], text: TEXT, shared: true }, () => {}, withThumb).done;
+    await signIn(HERMAN);
+    await stampProof(1, { stamp: "godkjent", comment: "Bra" });
+    await signIn(PAPASAN);
+    const content = (await loadProofContent(1))!;
+    const delivered = (await stored("proofs/01"))!.deliveredAt;
+    const [kept, gone] = content.files;
+
+    const input = { files: [file(300, "image/jpeg", 3)], text: "Ny tekst", shared: true, before: { content, kept: [kept] } };
+    await deliver(1, input, () => {}, withThumb).done;
+
+    const changed = (await loadProofContent(1))!;
+    expect(changed.text).toBe("Ny tekst");
+    expect(changed.thumb).toBe(THUMB);
+    expect(changed.files.map(({ type, size }) => ({ type, size }))).toEqual([
+      { type: "image/png", size: 100 },
+      { type: "image/jpeg", size: 300 },
+    ]);
+    await emptied("proof/01", changed.files.map(({ path }) => path).sort());
+    expect(changed.files.map(({ path }) => path)).not.toContain(gone.path);
+
+    const proof = await stored("proofs/01");
+    expect(proof!.deliveredAt).toEqual(delivered);
+    /* De andre ser det nye, og stempelet står. */
+    await signIn(MOR);
+    expect((await loadProofContent(1))!.text).toBe("Ny tekst");
+    const january = (await loadTour("mor", IN_MAY)).find(({ n }) => n === 1)!;
+    expect(january.reaction?.stamp).toBe("godkjent");
+    expect(january.proof!.changedAt!.getTime()).toBeGreaterThanOrEqual(january.proof!.deliveredAt.getTime());
+  });
+
+  it("gjør han det til BARE JEG, er stempelet borte og de andre ser det ikke", async () => {
+    await signIn(HERMAN);
+    await stampProof(3, { stamp: "raatt", comment: "" });
+    await signIn(PAPASAN);
+    const content = (await loadProofContent(3))!;
+    await deliver(3, { files: [], text: "", shared: false, before: { content, kept: content.files } }, () => {}).done;
+    expect(await stored("reactions/03")).toBeUndefined();
+    await signIn(MOR);
+    expect(await loadProofContent(3)).toBeNull();
+    expect(await storedUnder(env, "proof/03")).toEqual(["proof/03/a"]);
+  });
+
+  it("avbryter han endringen, står beviset som det var", async () => {
+    await signIn(PAPASAN);
+    const content = (await loadProofContent(2))!;
+    const input = { files: [file(4 * 1024 * 1024, "video/mp4")], text: "Ny tekst", shared: true, before: { content, kept: [] } };
+    const delivery = deliver(2, input, ({ sent }) => sent > 1000 && delivery.cancel());
+    await expect(delivery.done).rejects.toBeInstanceOf(DeliveryCancelled);
+    expect(await stored("proofContents/02")).toEqual(FEBRUARY);
+    expect(await stored("proofs/02")).toMatchObject({ shared: false });
+    await emptied("proof/02", ["proof/02/a", "proof/02/b"]);
+  });
+
+  it("er beviset tatt bort fra en annen telefon, blir endringen nektet, og ingenting blir liggende", async () => {
+    await signIn(PAPASAN);
+    const content = (await loadProofContent(2))!;
+    await removeProof(2);
+    const input = { files: [file(100, front.type)], text: "", shared: true, before: { content, kept: content.files } };
+    await expect(deliver(2, input, () => {}).done).rejects.toThrow();
+    expect(await stored("proofs/02")).toBeUndefined();
+    expect(await stored("proofContents/02")).toBeUndefined();
+    await emptied("proof/02");
+  });
+
+  it("tar det bort: dokumentene, stempelet og filene, og måneden kan leveres på nytt", async () => {
+    await signIn(HERMAN);
+    await stampProof(3, { stamp: "tvilsomt", comment: "Hm" });
+    await signIn(PAPASAN);
+    await removeProof(3);
+    for (const path of ["proofs/03", "proofContents/03", "reactions/03"]) expect(await stored(path), path).toBeUndefined();
+    await emptied("proof/03");
+    await expect(removeProof(3)).resolves.toBeUndefined();
+    await deliver(3, { files: [file(100, front.type)], text: "", shared: true }, () => {}).done;
+    expect(await stored("proofs/03")).toMatchObject({ shared: true });
+  });
+
+  it("ingen andre får endre eller ta bort Papasans bevis", async () => {
+    await signIn(PAPASAN);
+    const content = (await loadProofContent(3))!;
+    for (const email of [HERMAN, MOR, MINSTEMANN, STRANGER]) {
+      await signIn(email);
+      const input = { files: [], text: "", shared: true, before: { content, kept: content.files } };
+      await expect(deliver(3, input, () => {}).done, email).rejects.toBeInstanceOf(DeliveryRefused);
+      await expect(removeProof(3), email).rejects.toBeInstanceOf(NoContactError);
+    }
+    expect(await stored("proofContents/03")).toEqual(MARCH);
+    expect(await storedUnder(env, "proof/03")).toEqual(["proof/03/a"]);
+  });
+
+  it("Herman endrer og tar bort sin egen prøve, og Papasans bevis er urørt", async () => {
+    await signIn(HERMAN);
+    await deliver(3, { files: [file(100, front.type)], text: TEXT, shared: true }, () => {}, withThumb, true).done;
+    const content = (await loadProofContent(3, true))!;
+    await deliver(3, { files: [], text: "Ny", shared: false, before: { content, kept: content.files } }, () => {}, withThumb, true).done;
+    expect((await loadProofContent(3, true))!.text).toBe("Ny");
+    await removeProof(3, true);
+    expect(await stored("trialProofs/03")).toBeUndefined();
+    await emptied("trial/03");
+    expect(await stored("proofContents/03")).toEqual(MARCH);
+    expect(await storedUnder(env, "proof/03")).toEqual(["proof/03/a"]);
   });
 });
 
@@ -804,12 +914,12 @@ describe("Herman prøver en levering selv, i Papasans visning", () => {
     expect(await storedUnder(env, "trial/01")).toEqual(files);
   });
 
-  it("blir nektet for en måned som ikke har åpnet, og rydder bort filene den rakk å laste opp", async () => {
+  it("får prøve en måned som ikke har åpnet ennå", async () => {
     await signIn(HERMAN);
     const delivery = deliver(4, { files: [file(1000, "image/png")], text: TEXT, shared: false }, () => {}, withThumb, true);
-    await expect(delivery.done).rejects.toBeInstanceOf(DeliveryRefused);
-    expect(await stored("trialProofs/04")).toBeUndefined();
-    await emptied("trial/04");
+    await delivery.done;
+    expect(await stored("trialProofs/04")).toBeDefined();
+    expect(await stored("proofs/04")).toBeUndefined();
   });
 
   it("AVBRYT etterlater verken dokumenter eller filer", async () => {

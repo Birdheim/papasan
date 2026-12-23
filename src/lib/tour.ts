@@ -3,6 +3,10 @@
 
 export const TOUR_YEAR = 2027;
 
+/** Lydprøven: en liten utfordring før turnéen starter, så Papasan får prøvd hele veien fra billett
+    til bevis. Den har nummer 0 og står foran januar. Den er ikke en av de tolv, og har ingen frist. */
+export const SOUNDCHECK = 0;
+
 /** Månedene slik de står på plakaten og billettene (short) og i løpende tekst (name). */
 export const MONTHS = [
   { short: "JAN", name: "januar" },
@@ -18,6 +22,11 @@ export const MONTHS = [
   { short: "NOV", name: "november" },
   { short: "DES", name: "desember" },
 ] as const;
+
+/** Det som står på billett n: måneden, eller lydprøve. */
+export function monthName(n: number): string {
+  return n === SOUNDCHECK ? "lydprøve" : MONTHS[n - 1].name;
+}
 
 export type Day = { year: number; month: number; day: number };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import table from "./opens-at.json";
-import { deadlineDay, isOpenAt, openingDay, opensAt, osloDate } from "./schedule";
+import { deadlineDay, deliveryDay, isBeforeTour, isOpenAt, openingDay, opensAt, osloDate, waitsAt } from "./schedule";
 
 /** Klokka i Norge på et tidspunkt, regnet ut uten hjelp fra koden som testes. */
 function oslo(when: Date) {
@@ -47,6 +47,35 @@ describe("åpningstidene", () => {
     for (let n = 2; n <= 12; n++) {
       expect(opensAt(n).getTime()).toBeGreaterThan(opensAt(n - 1).getTime());
     }
+  });
+});
+
+describe("romjula", () => {
+  const LAST = new Date("2026-12-31T22:59:59Z");
+  const FIRST = new Date("2026-12-31T23:00:00Z");
+
+  it("lydprøven åpner sammen med januar", () => {
+    expect(opensAt(0)).toEqual(opensAt(1));
+    expect(isOpenAt(0, new Date("2026-12-23T22:59:59Z"))).toBe(false);
+    expect(isOpenAt(0, new Date("2026-12-23T23:00:00Z"))).toBe(true);
+  });
+
+  it("januar kan leveres fra midnatt norsk tid natt til 1. januar", () => {
+    expect(oslo(FIRST)).toEqual({ year: 2027, month: 1, day: 1, time: "0:0:0" });
+    expect(waitsAt(1, opensAt(1))).toBe(true);
+    expect(waitsAt(1, LAST)).toBe(true);
+    expect(waitsAt(1, FIRST)).toBe(false);
+    expect(deliveryDay()).toBe("1. januar");
+  });
+
+  it("ingen andre må vente, og lydprøven kan leveres med en gang", () => {
+    for (const n of [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) expect(waitsAt(n, opensAt(n)), String(n)).toBe(false);
+  });
+
+  it("hilsenen henger til turnéen starter", () => {
+    expect(isBeforeTour(new Date("2026-12-23T18:00:00Z"))).toBe(true);
+    expect(isBeforeTour(LAST)).toBe(true);
+    expect(isBeforeTour(FIRST)).toBe(false);
   });
 });
 

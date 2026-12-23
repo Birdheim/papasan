@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { connectAuthEmulator, getAuth } from "firebase/auth";
-import { connectFirestoreEmulator, getFirestore } from "firebase/firestore/lite";
+import { connectFirestoreEmulator, getFirestore, setLogLevel } from "firebase/firestore/lite";
 import type { FirebaseStorage } from "firebase/storage";
 import { firebaseConfig, uploadsLive } from "./firebase-config";
 
@@ -28,6 +28,10 @@ export const proofsOn = EMULATED || uploadsLive;
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+/* Sier serveren nei, skriver Firestore selv hele spørsmålet i konsollen, med teksten i beviset.
+   Siden skriver sine egne koder (ask og codeOf i src/data/server.ts), og de sier nok. */
+setLogLevel("silent");
 
 if (EMULATED) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });

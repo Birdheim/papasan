@@ -19,7 +19,7 @@ import {
 import { canDeliver } from "../lib/proof-form";
 import { parseMonth } from "../lib/ticket";
 import { useTour, type Tour } from "../tour/context";
-import { ProofDeskContext, type Chosen, type Edit } from "./desk-context";
+import { ProofDeskContext, type Change, type Chosen, type Edit } from "./desk-context";
 import { FROM_POSTER } from "./useClose";
 
 const reduce = (desk: Desk<Chosen>, event: DeskEvent<Chosen>) => deskReducer(desk, event);
@@ -35,7 +35,7 @@ function failureOf(error: unknown): Failure {
 /** Skranken: holder bevisskjemaene og leveringen over sidene, så ingenting blir borte når en
     billett lukkes. Er opplastingen av, kan Papasan fylle ut skjemaet, men ingenting leveres. */
 export default function ProofDesk({ children }: { children: ReactNode }) {
-  const { tour, trial, proofs, reload } = useTour();
+  const { tour, trial, proofs, reload, refresh } = useTour();
   const navigate = useNavigate();
   /* Samme adresse og samme lesing av måneden som billetten selv bruker (TicketSheet). */
   const open = parseMonth(useMatch("/m/:n")?.params.n);
@@ -58,14 +58,28 @@ export default function ProofDesk({ children }: { children: ReactNode }) {
   const send = (n: number) => {
     const form = formAt(desk, n);
     if (!proofs || !canDeliver(form)) return;
-    const input = { files: form.files.map((chosen) => chosen.file), text: form.text, shared: form.shared };
+    const { text, shared, before } = form;
+    const input = {
+      files: form.files.flatMap(({ file }) => file ?? []),
+      text,
+      shared,
+      ...(before && { before: { content: before, kept: form.files.flatMap(({ stored }) => stored ?? []) } }),
+    };
     courier.current ??= createCourier();
-    courier.current.send((onProgress) => deliver(n, input, onProgress, undefined, trial), deliveryEvents(n, tell, reload), failureOf);
+    const events = deliveryEvents(n, tell, reload, refresh);
+    courier.current.send((onProgress) => deliver(n, input, onProgress, undefined, trial), events, failureOf);
   };
 
   /* AVBRYT tar ham rett tilbake til skjemaet. Bare billetten som lastes opp, kan avbryte. */
   const cancel = (n: number) => {
     if (sendingMonth(desk) === n) courier.current?.cancel();
+  };
+
+  const change = (n: number, what: Change) => tell({ type: "change", n, ...what });
+  const leave = (n: number) => {
+    /* Ble svaret borte i forrige forsøk, vet vi ikke om endringen er skrevet. Da spørres det. */
+    if (formAt(desk, n).noContact) refresh();
+    tell({ type: "leave", n });
   };
 
   /* Viser turnéen alt et bevis for måneden som lastes opp, stoppes opplastingen. Budet sier
@@ -116,5 +130,5 @@ export default function ProofDesk({ children }: { children: ReactNode }) {
     [],
   );
 
-  return <ProofDeskContext.Provider value={{ desk, edit, send, cancel }}>{children}</ProofDeskContext.Provider>;
+  return <ProofDeskContext.Provider value={{ desk, edit, send, cancel, change, leave }}>{children}</ProofDeskContext.Provider>;
 }

@@ -1,4 +1,5 @@
 import numbers from "./faces.json";
+import { SOUNDCHECK } from "./tour";
 
 /* Skriftene navnene på plakaten står i. Hver måned har sin, som bandene på en festivalplakat.
    Skriften følger måneden og ikke utfordringen, så koden sier ingenting om hva utfordringene er.
@@ -44,9 +45,10 @@ function isFace(key: string | undefined): key is FaceKey {
   return key != null && Object.hasOwn(FACES, key);
 }
 
-/** Skriften navnet for måned n står i. */
+/** Skriften navnet for måned n står i. Lydprøven står i husskriften. */
 export function faceOf(n: number, typeface?: string): FaceKey {
-  return isFace(typeface) ? typeface : BY_MONTH[n - 1];
+  if (isFace(typeface)) return typeface;
+  return n === SOUNDCHECK ? HOUSE : BY_MONTH[n - 1];
 }
 
 /** Navnene Google Fonts kjenner skriftene under. Husskriften er med på siden fra før. */

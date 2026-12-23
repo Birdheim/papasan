@@ -9,8 +9,10 @@ describe("monthFromId", () => {
     expect(monthFromId("12")).toBe(12);
   });
 
+  it("00 er lydprøven", () => expect(monthFromId("00")).toBe(0));
+
   it("godtar ingenting annet", () => {
-    for (const id of ["1", "00", "13", "001", " 01", "januar", ""]) expect(monthFromId(id), id).toBeNull();
+    for (const id of ["1", "0", "13", "001", " 01", "januar", ""]) expect(monthFromId(id), id).toBeNull();
   });
 });
 

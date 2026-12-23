@@ -11,6 +11,14 @@ export function two(n) {
   return String(n).padStart(2, "0");
 }
 
+/** Når billetten åpner. Lydprøven er måned 0 og åpner sammen med januar.
+ * @param {Date[]} openingTimes
+ * @param {number} month
+ */
+function opening(openingTimes, month) {
+  return openingTimes[Math.max(month, 1) - 1];
+}
+
 /** Fila er ikke som den skal. problems sier hva som er galt, uten å gjengi innholdet. */
 export class ChallengeFileError extends Error {
   /** @param {string[]} problems */
@@ -51,8 +59,8 @@ export function readChallenges(json) {
       problems.push(`${where}: har et felt som ikke er kjent. Kjente felt: ${ALLOWED.join(", ")}.`);
     }
     const { month, title, text, place, typeface } = entry;
-    if (!Number.isInteger(month) || month < 1 || month > 12) {
-      problems.push(`${where}: month må være et heltall fra 1 til 12.`);
+    if (!Number.isInteger(month) || month < 0 || month > 12) {
+      problems.push(`${where}: month må være et heltall fra 1 til 12, eller 0 for lydprøven.`);
     } else if (seen.has(month)) {
       problems.push(`${where}: måned ${month} står mer enn én gang.`);
     } else {
@@ -108,7 +116,7 @@ export function readOpeningTimes(json) {
 export function monthDocuments(challenges, openingTimes, toTimestamp) {
   return challenges.map(({ month, ...fields }) => ({
     id: two(month),
-    data: { ...fields, opensAt: toTimestamp(openingTimes[month - 1]) },
+    data: { ...fields, opensAt: toTimestamp(opening(openingTimes, month)) },
   }));
 }
 
@@ -156,7 +164,7 @@ export function monthProblems(data, opensAt, isTimestamp) {
 /**
  * Leser månedene tilbake etter skrivingen og sier hva som er galt med hver av dem.
  * @param {import("firebase-admin/firestore").Firestore} db
- * @param {string[]} ids  "01" til "12"
+ * @param {string[]} ids  "00" til "12"
  * @param {Date[]} openingTimes
  * @param {(value: unknown) => boolean} isTimestamp
  * @returns {Promise<{ id: string, problems: string[] }[]>}
@@ -165,7 +173,7 @@ export async function readBackMonths(db, ids, openingTimes, isTimestamp) {
   const snapshots = await Promise.all(ids.map((id) => db.collection("months").doc(id).get()));
   return snapshots.map((snapshot, index) => ({
     id: ids[index],
-    problems: monthProblems(snapshot.data(), openingTimes[Number(ids[index]) - 1], isTimestamp),
+    problems: monthProblems(snapshot.data(), opening(openingTimes, Number(ids[index])), isTimestamp),
   }));
 }
 
@@ -192,15 +200,15 @@ export async function checkProject(db, openingTimes, isTimestamp) {
   }
 
   const found = new Map(months.docs.map((month) => [month.id, month.data()]));
-  const expected = openingTimes.map((_, index) => two(index + 1));
+  const expected = [0, ...openingTimes.map((_, index) => index + 1)].map(two);
   return {
     guests: { total: guests.size, byRole, unknownRole, notLowerCase },
     months: expected.map((id, index) => ({
       id,
       exists: found.has(id),
-      problems: found.has(id) ? monthProblems(found.get(id), openingTimes[index], isTimestamp) : [],
+      problems: found.has(id) ? monthProblems(found.get(id), opening(openingTimes, index), isTimestamp) : [],
     })),
-    /* Dokumenter i months som ikke heter 01 til 12. Siden ser bort fra dem. */
+    /* Dokumenter i months som ikke heter 00 til 12. Siden ser bort fra dem. */
     strayMonths: months.docs.filter((month) => !expected.includes(month.id)).length,
   };
 }
@@ -233,7 +241,7 @@ export function describeCheck(report) {
       return problems.length === 0 ? `  months/${id} ok` : `  months/${id} FEIL: ${problems.join(", ")}`;
     }),
   ];
-  if (strayMonths > 0) lines.push(`  dokumenter i months som ikke heter 01 til 12: ${strayMonths} FEIL`);
+  if (strayMonths > 0) lines.push(`  dokumenter i months som ikke heter 00 til 12: ${strayMonths} FEIL`);
 
   const monthsFine = months.every(({ problems }) => problems.length === 0) && strayMonths === 0;
   return { lines, ok: lowerCase && onePapasan && oneHerman && knownRoles && monthsFine };

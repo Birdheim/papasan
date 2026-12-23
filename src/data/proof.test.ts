@@ -7,6 +7,7 @@ import {
   deliver,
   fileUrl,
   loadProofContent,
+  removeProof,
   removeTrial,
   shareProof,
   stampProof,
@@ -109,8 +110,9 @@ const fake = vi.hoisted(() => {
     fails: new Map<string, string>(),
     /** Skrivingen av beviset blir hengende til testen slipper den. */
     holdCommit: null as null | { release: () => void; fail: (code: string) => void },
-    /** Det som ble skrevet i én omgang, for hver gang. deleted er et dokument som slettes. */
-    commits: [] as { path: string; fields: Record<string, unknown>; deleted?: true }[][],
+    /** Det som ble skrevet i én omgang, for hver gang. deleted er et dokument som slettes,
+        og updated et som må finnes fra før. */
+    commits: [] as { path: string; fields: Record<string, unknown>; deleted?: true; updated?: true }[][],
   };
   return state;
 });
@@ -178,9 +180,11 @@ vi.mock("firebase/firestore/lite", async (original) => {
       return failing("update", ref.path) ?? Promise.resolve();
     },
     writeBatch: () => {
-      const writes: { path: string; fields: Record<string, unknown>; deleted?: true }[] = [];
+      const writes: { path: string; fields: Record<string, unknown>; deleted?: true; updated?: true }[] = [];
       return {
         set: (ref: { path: string }, fields: Record<string, unknown>) => writes.push({ path: ref.path, fields }),
+        update: (ref: { path: string }, fields: Record<string, unknown>) =>
+          writes.push({ path: ref.path, fields, updated: true }),
         delete: (ref: { path: string }) => writes.push({ path: ref.path, fields: {}, deleted: true }),
         commit: () => {
           fake.commits.push(writes);
@@ -202,6 +206,9 @@ vi.mock("firebase/firestore/lite", async (original) => {
 /* Et filnavn og en tekst som aldri skal dukke opp i en sti eller i konsollen. */
 const NAME = "FILNAVN-SOM-IKKE-SKAL-VISES";
 const TEXT = "TEKST-SOM-IKKE-SKAL-VISES";
+
+const THUMB_BEFORE = "data:image/jpeg;base64,/9j/FFFF";
+const THUMB_NEW = "data:image/jpeg;base64,/9j/NNNN";
 
 function file(size: number, type = "image/png"): File {
   return new File([new Uint8Array(size)], `${NAME}.png`, { type });
@@ -1631,6 +1638,170 @@ describe("deliver med trial: Herman prøver en levering selv", () => {
     expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
     await settle();
     expect(fake.deleted).toEqual([]);
+  });
+});
+
+describe("deliver med before: Papasan endrer et bevis", () => {
+  const image = (name: string) => ({ path: `proof/00/${name}`, type: "image/jpeg", size: 10 });
+  const film = { path: "proof/00/film", type: "video/mp4", size: 20 };
+  const [one, two] = [image("en"), image("to")];
+  const content = { text: "Før", files: [one, film, two], thumb: THUMB_BEFORE };
+  const drawn = async () => THUMB_NEW;
+
+  beforeEach(() => {
+    for (const path of ["proofContents/00", "trialProofContents/00"]) fake.documents.set(path, content);
+  });
+
+  /** Endrer lydprøven, og fullfører hver opplasting. */
+  async function change(kept: (typeof one)[], files: File[], shared = true, trial = false) {
+    const makeThumb = vi.fn(drawn);
+    const delivery = deliver(0, { files, text: TEXT, shared, before: { content, kept } }, () => {}, makeThumb, trial);
+    for (let i = 0; i < files.length; i++) {
+      await settle();
+      fake.tasks[i].finish();
+    }
+    await delivery.done;
+    await settle();
+    return { makeThumb, written: fake.commits[0][0].fields as { files: { path: string }[]; thumb: string; text: string } };
+  }
+
+  it("skriver innholdet om, lar leveringsdagen stå, og rører ikke stempelet", async () => {
+    await change([one, film, two], []);
+    expect(fake.tasks).toEqual([]);
+    expect(fake.commits).toEqual([
+      [
+        { path: "proofContents/00", fields: { text: TEXT, files: [one, film, two], thumb: THUMB_BEFORE } },
+        { path: "proofs/00", fields: { shared: true, changedAt: NOW }, updated: true },
+      ],
+    ]);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("nye filer kommer etter dem han beholder, og det lille bildet er det samme", async () => {
+    const { written, makeThumb } = await change([one, two], [file(5)]);
+    expect(written.files.map(({ path }) => path)).toEqual([one.path, two.path, fake.tasks[0].path]);
+    expect(written.thumb).toBe(THUMB_BEFORE);
+    expect(makeThumb).not.toHaveBeenCalled();
+    /* Filmen er tatt bort. Den slettes når beviset er skrevet. */
+    expect(fake.deleted).toEqual([film.path]);
+  });
+
+  it("tar han bort det første bildet, kommer det nye først, og det lille bildet er av det", async () => {
+    const { written } = await change([film, two], [file(5)]);
+    expect(written.files.map(({ path }) => path)).toEqual([fake.tasks[0].path, film.path, two.path]);
+    expect(written.thumb).toBe(THUMB_NEW);
+    expect(fake.deleted).toEqual([one.path]);
+  });
+
+  it("det lille bildet er aldri av et bilde han har tatt bort", async () => {
+    const delivery = deliver(0, { files: [], text: "", shared: true, before: { content, kept: [film, two] } }, () => {});
+    await delivery.done;
+    expect(fake.commits[0][0].fields.thumb).toBe("");
+  });
+
+  it("blir det bare ham som ser det, tas stempelet bort i samme omgang", async () => {
+    await change([one, film, two], [], false);
+    expect(fake.commits[0].slice(1)).toEqual([
+      { path: "proofs/00", fields: { shared: false, changedAt: NOW }, updated: true },
+      { path: "reactions/00", fields: {}, deleted: true },
+    ]);
+  });
+
+  it("Hermans prøve endres på sine egne steder, og rører aldri et stempel", async () => {
+    await change([one], [file(5)], false, true);
+    expect(fake.commits[0].map(({ path }) => path)).toEqual(["trialProofContents/00", "trialProofs/00"]);
+    expect(fake.tasks[0].path).toMatch(/^trial\/00\//);
+  });
+
+  it("svikter det, slettes bare de nye filene, og beviset står som det var", async () => {
+    fake.fails.set("commit", "permission-denied");
+    const delivery = deliver(0, { files: [file(5)], text: "", shared: true, before: { content, kept: [one] } }, () => {});
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryRefused);
+    await settle();
+    expect(fake.deleted).toEqual([fake.tasks[0].path]);
+  });
+
+  it("er beviset endret eller tatt bort fra en annen telefon, skrives ingenting, og de nye filene ryddes bort", async () => {
+    const others = [undefined, { ...content, files: [one, film] }, { ...content, text: "Et annet" }];
+    for (const [i, other] of others.entries()) {
+      if (other) fake.documents.set("proofContents/00", other);
+      else fake.documents.delete("proofContents/00");
+      const delivery = deliver(0, { files: [file(5)], text: "", shared: true, before: { content, kept: [one] } }, () => {});
+      await settle();
+      fake.tasks[i].finish();
+      expect(await outcome(delivery.done), String(i)).toBeInstanceOf(DeliveryRefused);
+    }
+    await settle();
+    expect(fake.commits).toEqual([]);
+    expect(fake.deleted).toEqual(fake.tasks.map(({ path }) => path));
+  });
+
+  it("får den ikke svar på hvordan beviset er nå, er det uten kontakt, og ingenting er skrevet", async () => {
+    fake.fails.set("get proofContents/00", "unavailable");
+    const delivery = deliver(0, { files: [], text: "", shared: true, before: { content, kept: [one] } }, () => {});
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    expect(fake.commits).toEqual([]);
+  });
+
+  it("filene han beholder, teller med i grensen på tjue, og det må være minst én", async () => {
+    const kept = Array.from({ length: 20 }, (_, i) => image(String(i)));
+    for (const [k, files] of [[kept, [file(5)]], [[], []]] as const) {
+      const input = { files: [...files], text: "", shared: true, before: { content, kept: [...k] } };
+      expect(await outcome(deliver(0, input, () => {}).done)).toBeInstanceOf(DeliveryRefused);
+    }
+    expect(fake.commits).toEqual([]);
+  });
+});
+
+describe("removeProof", () => {
+  const files = [{ path: "proof/00/en", type: "image/jpeg", size: 10 }, { path: "proof/00/to", type: "video/mp4", size: 20 }];
+
+  it("tar bort innholdet, beviset og stempelet i én omgang, og så filene", async () => {
+    fake.documents.set("proofContents/00", { text: "Før", files, thumb: "" });
+    await removeProof(0);
+    expect(fake.commits).toEqual([
+      ["proofContents/00", "proofs/00", "reactions/00"].map((path) => ({ path, fields: {}, deleted: true })),
+    ]);
+    await settle();
+    expect(fake.deleted.toSorted()).toEqual(["proof/00/en", "proof/00/to"]);
+  });
+
+  it("er det ikke noe der, er det som det skal", async () => {
+    await expect(removeProof(0)).resolves.toBeUndefined();
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("går det ikke, slettes ingen filer", async () => {
+    fake.documents.set("proofContents/00", { text: "Før", files, thumb: "" });
+    for (const code of ["unavailable", "permission-denied"]) {
+      fake.fails.set("commit", code);
+      await expect(removeProof(0), code).rejects.toBeInstanceOf(NoContactError);
+    }
+    await settle();
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("ble svaret borte, men beviset ble slettet, ryddes filene i neste forsøk", async () => {
+    fake.documents.set("proofContents/07", { text: "Før", files, thumb: "" });
+    fake.fails.set("commit", "unavailable");
+    await expect(removeProof(7)).rejects.toBeInstanceOf(NoContactError);
+    fake.documents.delete("proofContents/07");
+    fake.fails.delete("commit");
+    await removeProof(7);
+    await settle();
+    expect(fake.deleted.toSorted()).toEqual(["proof/00/en", "proof/00/to"]);
+    /* Etter det er de glemt. */
+    await removeProof(7);
+    await settle();
+    expect(fake.deleted).toHaveLength(2);
+  });
+
+  it("med trial er det prøven som tas bort, og aldri Papasans bevis", async () => {
+    await removeProof(0, true);
+    expect(fake.commits.flat().map(({ path }) => path)).toEqual(["trialProofContents/00", "trialProofs/00"]);
   });
 });
 

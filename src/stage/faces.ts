@@ -45,7 +45,8 @@ async function fetchHouse() {
   await document.fonts.load("400 20px Anton").catch(() => {});
 }
 
-function facesReady(keys: readonly FaceKey[]): Promise<unknown> {
+/** Ferdig når skriftene er her, eller når det ikke er verdt å vente lenger. */
+export function facesReady(keys: readonly FaceKey[]): Promise<unknown> {
   loadFaces(keys);
   const patience = new Promise((resolve) => setTimeout(resolve, PATIENCE_MS));
   return Promise.race([Promise.all([(house ??= fetchHouse()), ...keys.map((key) => asked.get(key))]), patience]);

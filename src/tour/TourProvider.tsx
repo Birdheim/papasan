@@ -107,14 +107,26 @@ export function TourProvider({ me, children }: Props) {
   useLayoutEffect(() => {
     newest.current = refresh;
   }, [refresh]);
+  const again = useCallback(() => newest.current(), []);
   const reload = useCallback(() => {
     setTour({ status: "loading" });
-    newest.current();
-  }, []);
+    again();
+  }, [again]);
 
   return (
     <TourContext.Provider
-      value={{ tour, months: shown, role, me, trial, proofs: proofsOn || trial, setTrial, reload, contents: shelf.contents }}
+      value={{
+        tour,
+        months: shown,
+        role,
+        me,
+        trial,
+        proofs: proofsOn || trial,
+        setTrial,
+        reload,
+        refresh: again,
+        contents: shelf.contents,
+      }}
     >
       {children}
     </TourContext.Provider>

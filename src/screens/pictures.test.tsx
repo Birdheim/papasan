@@ -65,6 +65,7 @@ function drawn(screen: "poster" | "backstage", role: Role, contents: ProofCache,
     proofs: world.proofs,
     setTrial: () => {},
     reload: () => {},
+    refresh: () => {},
     contents,
   };
   const session = {

@@ -22,6 +22,7 @@ vi.mock("firebase/auth", () => ({ getAuth: () => sdk.auth, connectAuthEmulator: 
 vi.mock("firebase/firestore/lite", () => ({
   getFirestore: () => sdk.db,
   connectFirestoreEmulator: sdk.connectFirestoreEmulator,
+  setLogLevel: () => {},
 }));
 
 /** Koden for Storage, slik den ser ut neste gang noen henter den. Den hentes med import()
@@ -68,9 +69,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Slår på bryteren uploadsLive, slik den vil stå når prosjektet har Storage. */
+/** Slår på bryteren uploadsLive. */
 function uploadsTurnedOn(): void {
   vi.doMock("./firebase-config", () => ({ firebaseConfig, uploadsLive: true }));
+}
+
+/** Slår den av, slik den sto før prosjektet hadde Storage. */
+function uploadsTurnedOff(): void {
+  vi.doMock("./firebase-config", () => ({ firebaseConfig, uploadsLive: false }));
 }
 
 /** Lar alt som venter på et svar som allerede er gitt, gå videre. */
@@ -114,10 +120,8 @@ describe("proofsOn", () => {
     expect((await load({ dev: false, emulators: "1" })).proofsOn).toBe(uploadsLive);
   });
 
-  it("står av til prosjektet har Storage", () => {
-    /* Skal bryteren på, må storage.rules være lagt ut først (npm run deploy:storage-rules).
-       Rekkefølgen står i src/firebase-config.ts. Da endres denne testen samtidig. */
-    expect(uploadsLive).toBe(false);
+  it("står på: Storage og reglene er lagt ut", () => {
+    expect(uploadsLive).toBe(true);
   });
 });
 
@@ -211,6 +215,7 @@ describe("preloadStorage", () => {
   });
 
   it("henter ingenting når bevis er slått av", async () => {
+    uploadsTurnedOff();
     for (const settings of [{ dev: true }, { dev: false }, { dev: false, emulators: "1" }]) {
       const firebase = await load(settings);
       expect(firebase.proofsOn, JSON.stringify(settings)).toBe(false);

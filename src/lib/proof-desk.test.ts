@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ProofContent } from "../types";
 import { createCourier, type Failure, type Progress, type Running } from "./courier";
 import {
   deliveredIn,
@@ -32,7 +33,12 @@ function after(events: DeskEvent<FormFile>[], from: TestDesk = emptyDesk()): Tes
 
 const on = (n: number, action: FormAction<FormFile>): DeskEvent<FormFile> => ({ type: "form", n, action });
 const picked = (n: number, ...files: FormFile[]) => on(n, { type: "picked", files, refused: [] });
-const tour = (...delivered: number[]): DeskEvent<FormFile> => ({ type: "tour", delivered });
+const tour = (...delivered: number[]): DeskEvent<FormFile> => tourOf("v1", ...delivered);
+/** Turnéen, der bevisene er i denne utgaven. */
+const tourOf = (version: string, ...delivered: number[]): DeskEvent<FormFile> => ({
+  type: "tour",
+  delivered: new Map(delivered.map((n) => [n, version])),
+});
 
 /** April er fylt ut: to filer, en tekst, og BARE JEG. */
 const filled = (): TestDesk =>
@@ -173,7 +179,7 @@ describe("når turnéen svarer", () => {
     const before = after([picked(MAY, c)], filled());
     const desk = after([tour(1, 2, 3)], before);
     expect(desk.forms).toBe(before.forms);
-    expect(desk.delivered).toEqual([1, 2, 3]);
+    expect(desk.delivered).toEqual(new Map([[1, "v1"], [2, "v1"], [3, "v1"]]));
   });
 
   it("levert herfra, men turnéen viser ikke beviset: skjemaet tilbake med alt, uten noen linje", () => {
@@ -254,8 +260,11 @@ describe("månedene som har et bevis", () => {
       { n: 2, proof: null },
       { n: 3, proof: { deliveredAt: new Date(0), shared: false } },
     ];
-    expect(deliveredIn(months)).toEqual([1, 3]);
-    expect(deliveredIn([])).toEqual([]);
+    /* En endring og en deling gir en ny utgave. */
+    const changed = { deliveredAt: new Date(0), changedAt: new Date(5), shared: true };
+    expect(deliveredIn([{ n: 0, proof: changed }])).toEqual(new Map([[0, "5 true"]]));
+    expect(deliveredIn(months)).toEqual(new Map([[1, "0 true"], [3, "0 false"]]));
+    expect(deliveredIn([])).toEqual(new Map());
   });
 });
 
@@ -291,7 +300,7 @@ function fakeDelivery() {
 /** Skranken og budet koblet sammen slik ProofDesk gjør det: ett bud for alle månedene. */
 function counter(from: TestDesk = emptyDesk()) {
   const courier = createCourier();
-  const world = { desk: from, reloads: 0 };
+  const world = { desk: from, reloads: 0, refreshes: 0 };
   const tell = (event: DeskEvent<FormFile>) => {
     world.desk = deskReducer(world.desk, event);
   };
@@ -300,9 +309,16 @@ function counter(from: TestDesk = emptyDesk()) {
     if (!canDeliver(formAt(world.desk, n))) return;
     courier.send(
       delivery.start,
-      deliveryEvents<FormFile>(n, tell, () => {
-        world.reloads += 1;
-      }),
+      deliveryEvents<FormFile>(
+        n,
+        tell,
+        () => {
+          world.reloads += 1;
+        },
+        () => {
+          world.refreshes += 1;
+        },
+      ),
       failureOf,
     );
   };
@@ -438,10 +454,26 @@ describe("skranken og budet sammen", () => {
     await settle();
     expect(formAt(world.desk, APRIL).phase).toBe("form");
     expect(formAt(world.desk, APRIL).noContact).toBe(false);
+    expect(formAt(world.desk, APRIL).turnedAway).toBe(false);
     expect(world.reloads).toBe(1);
     /* Måneden var levert fra en annen telefon. */
     tell(tour(APRIL));
     expect(world.desk.forms.has(APRIL)).toBe(false);
+  });
+
+  it("nektet av serveren, og beviset er ikke der når turnéen er hentet: da står linja der", async () => {
+    const { world, tell, send } = counter(filled());
+    const delivery = fakeDelivery();
+    send(APRIL, delivery);
+    delivery.reject(new Refused());
+    await settle();
+    expect(formAt(world.desk, APRIL).turnedAway).toBe(false);
+    tell(tour(MAY));
+    expect(formAt(world.desk, APRIL)).toMatchObject({ phase: "form", turnedAway: true });
+    const again = fakeDelivery();
+    send(APRIL, again);
+    expect(again.state.started).toBe(1);
+    expect(formAt(world.desk, APRIL).turnedAway).toBe(false);
   });
 
   it("AVBRYT som kom for sent: turnéen hentes, og skjemaet er ferdig når den viser beviset", async () => {
@@ -498,5 +530,96 @@ describe("skranken og budet sammen", () => {
     await settle();
     expect(world.desk).toBe(going);
     expect(world.reloads).toBe(0);
+  });
+});
+
+describe("ENDRE", () => {
+  const before: ProofContent = { text: "Slik det var", files: [], thumb: null };
+  const change: DeskEvent<FormFile> = { type: "change", n: APRIL, before, version: "v1", shared: false, files: [a, b] };
+  const changing = () => after([tour(APRIL), change]);
+  const sent = () => after([picked(APRIL, c), on(APRIL, { type: "send" })], changing());
+
+  it("åpner skjemaet med beviset som er levert", () => {
+    expect(formAt(changing(), APRIL)).toEqual({
+      ...emptyForm(),
+      before,
+      version: "v1",
+      files: [a, b],
+      text: "Slik det var",
+      shared: false,
+    });
+    expect(canDeliver(formAt(changing(), APRIL))).toBe(true);
+  });
+
+  it("skjemaet står selv om turnéen viser beviset, også når han skriver og når turnéen hentes på nytt", () => {
+    const desk = after([on(APRIL, { type: "text", text: "Nytt" }), tour(APRIL)], changing());
+    expect(formAt(desk, APRIL)).toMatchObject({ before, text: "Nytt", files: [a, b] });
+  });
+
+  it("AVBRYT går ut uten å levere, og bare fra en endring", () => {
+    expect(after([{ type: "leave", n: APRIL }], changing()).forms.has(APRIL)).toBe(false);
+    const fresh = filled();
+    expect(deskReducer(fresh, { type: "leave", n: APRIL })).toBe(fresh);
+    const up = sent();
+    expect(deskReducer(up, { type: "leave", n: APRIL })).toBe(up);
+  });
+
+  it("opplastingen stoppes ikke av at beviset finnes fra før", () => {
+    expect(sendingMonth(sent())).toBe(APRIL);
+    expect(overtaken(sent())).toBeNull();
+    expect(overtaken(after([tour(APRIL)], sent()))).toBeNull();
+    expect(formAt(after([tour(APRIL)], sent()), APRIL).phase).toBe("sending");
+  });
+
+  it("er den levert, står opplastingen på 100 til turnéen har svart, og så er skjemaet borte", () => {
+    const delivered = after([on(APRIL, { type: "delivered" })], sent());
+    expect(shownPercent(formAt(delivered, APRIL))).toBe(100);
+    expect(after([tour(APRIL)], delivered).forms.has(APRIL)).toBe(false);
+  });
+
+  it("svikter nettet eller avbryter han, står skjemaet med alt", () => {
+    for (const type of ["failed", "cancelled"] as const) {
+      expect(formAt(after([on(APRIL, { type }), tour(APRIL)], sent()), APRIL)).toMatchObject({ before, files: [a, b, c], phase: "form" });
+    }
+  });
+
+  it("nekter serveren, sier linja det når turnéen har svart", () => {
+    const desk = after([on(APRIL, { type: "refused" }), tour(APRIL)], sent());
+    expect(formAt(desk, APRIL)).toMatchObject({ before, turnedAway: true, asking: false, files: [a, b, c] });
+  });
+
+  it("er beviset tatt bort fra en annen telefon, er skjemaet det tomme", () => {
+    expect(formAt(after([tour()], changing()), APRIL)).toEqual(emptyForm());
+    expect(formAt(after([on(APRIL, { type: "refused" }), tour()], sent()), APRIL)).toEqual(emptyForm());
+  });
+
+  it("viser turnéen en annen utgave, er skjemaet borte, og beviset som er der, vises", () => {
+    const typed = after([on(APRIL, { type: "text", text: "Nytt" })], changing());
+    expect(after([tourOf("v2", APRIL)], typed).forms.has(APRIL)).toBe(false);
+    /* Også når svaret på hans egen endring ble borte, og når AVBRYT kom for sent. */
+    for (const type of ["failed", "cancelled", "refused"] as const) {
+      expect(after([on(APRIL, { type }), tourOf("v2", APRIL)], sent()).forms.has(APRIL), type).toBe(false);
+    }
+  });
+
+  it("mens den er på vei opp, får budet si sitt først", () => {
+    expect(formAt(after([tourOf("v2", APRIL)], sent()), APRIL).phase).toBe("sending");
+  });
+
+  it("ENDRE to ganger, eller på en utgave som er blitt gammel, gjør ingenting", () => {
+    const typed = after([on(APRIL, { type: "text", text: "Nytt" })], changing());
+    expect(deskReducer(typed, change)).toBe(typed);
+    const newer = after([tourOf("v2", APRIL)]);
+    expect(deskReducer(newer, change)).toBe(newer);
+  });
+
+  it("er det ingenting å laste opp, står det 100 med en gang", () => {
+    const desk = after([on(APRIL, { type: "send" }), on(APRIL, { type: "progress", sent: 0, total: 0 })], changing());
+    expect(shownPercent(formAt(desk, APRIL))).toBe(100);
+  });
+
+  it("et bevis på vei opp kan ikke byttes ut med en endring", () => {
+    const up = sending();
+    expect(deskReducer(up, change)).toBe(up);
   });
 });

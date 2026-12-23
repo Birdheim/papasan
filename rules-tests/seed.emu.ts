@@ -95,10 +95,10 @@ describe("kontrollen av challenges.local.json", () => {
     for (const json of ["", "{", "{}", "null", '"tekst"', "[]", "12"]) expect(problemsWith(json), json).toHaveLength(1);
   });
 
-  it("nekter måneder som ikke er hele tall fra 1 til 12", () => {
-    for (const month of [0, 13, -1, 1.5, "1", null, undefined, true]) {
+  it("nekter måneder som ikke er hele tall fra 0 til 12", () => {
+    for (const month of [13, -1, 1.5, "1", null, undefined, true]) {
       expect(problemsWith(file([{ month, title: "Test", text: "Tekst" }])), String(month)).toEqual([
-        "Oppføring 1: month må være et heltall fra 1 til 12.",
+        "Oppføring 1: month må være et heltall fra 1 til 12, eller 0 for lydprøven.",
       ]);
     }
   });
@@ -223,6 +223,29 @@ describe("dokumentene skriptet skriver, mot emulatoren", () => {
     const november = written.docs[1].data();
     expect(november).toMatchObject({ title: "Test november", text: "Tekst november", place: "Sted", typeface: "Skrift" });
     expect(november.opensAt.toDate().toISOString()).toBe("2027-10-31T23:00:00.000Z");
+  });
+
+  it("lydprøven er måned 0: den heter 00 og åpner sammen med januar", async () => {
+    const times = readOpeningTimes(OPENING_TIMES);
+    const challenges = readChallenges(
+      file([
+        { month: 1, title: "Test januar", text: "Tekst januar" },
+        { month: 0, title: "Test lydprøve", text: "Tekst lydprøve" },
+      ]),
+    );
+    expect(challenges.map(({ month }) => month)).toEqual([0, 1]);
+    await writeMonths(admin, monthDocuments(challenges, times, toTimestamp));
+    const soundcheck = (await admin.doc("months/00").get()).data()!;
+    expect(soundcheck).toEqual({
+      title: "Test lydprøve",
+      text: "Tekst lydprøve",
+      opensAt: Timestamp.fromDate(new Date("2026-12-23T23:00:00.000Z")),
+    });
+    const isTimestamp = (value: unknown) => value instanceof Timestamp;
+    expect(await readBackMonths(admin, ["00", "01"], times, isTimestamp)).toEqual([
+      { id: "00", problems: [] },
+      { id: "01", problems: [] },
+    ]);
   });
 
   it("erstatter hele dokumentet og lar andre måneder være", async () => {
@@ -421,7 +444,7 @@ describe("kontrollen av prosjektet, mot emulatoren", () => {
       unknownRole: 0,
       notLowerCase: 0,
     });
-    expect(report.months.map((month) => month.exists)).toEqual([true, true, ...Array(9).fill(false), true]);
+    expect(report.months.map((month) => month.exists)).toEqual([false, true, true, ...Array(9).fill(false), true]);
     expect(lines).toContain("Gjester: 4");
     expect(lines).toContain("  papasan: 1");
     expect(lines).toContain("  herman: 1");
@@ -433,7 +456,7 @@ describe("kontrollen av prosjektet, mot emulatoren", () => {
     expect(lines).toContain("  months/01 ok");
     expect(lines).toContain("  months/03 finnes ikke");
     expect(lines).toContain("  months/12 ok");
-    expect(lines.filter((line) => line.startsWith("  months/"))).toHaveLength(12);
+    expect(lines.filter((line) => line.startsWith("  months/"))).toHaveLength(13);
     expect(lines.join("\n")).not.toContain("FEIL");
   });
 
@@ -450,7 +473,7 @@ describe("kontrollen av prosjektet, mot emulatoren", () => {
   it("er i orden uten en eneste måned: de kan legges inn etter hvert", async () => {
     const { lines, ok } = await check();
     expect(ok).toBe(true);
-    expect(lines.filter((line) => line.endsWith("finnes ikke"))).toHaveLength(12);
+    expect(lines.filter((line) => line.endsWith("finnes ikke"))).toHaveLength(13);
   });
 
   it("sier fra når et dokument i guests ikke heter adressen i små bokstaver", async () => {
@@ -508,12 +531,12 @@ describe("kontrollen av prosjektet, mot emulatoren", () => {
     expect(lines).toContain("  months/12 ok");
   });
 
-  it("sier fra om dokumenter i months som ikke heter 01 til 12", async () => {
+  it("sier fra om dokumenter i months som ikke heter 00 til 12", async () => {
     await seedThree();
     await admin.doc("months/1").set({ title: TITLE, text: TEXT, opensAt: toTimestamp(times[0]) });
     const { lines, ok } = await check();
     expect(ok).toBe(false);
-    expect(lines).toContain("  dokumenter i months som ikke heter 01 til 12: 1 FEIL");
+    expect(lines).toContain("  dokumenter i months som ikke heter 00 til 12: 1 FEIL");
   });
 
   it("skriver ingenting: databasen er den samme etterpå", async () => {

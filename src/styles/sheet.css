@@ -197,7 +197,7 @@ a.row-inner:active,.pass:active{opacity:.75}
      og aldri så lite at skriften kommer under 16 px */
   --ink:max(calc(16px * var(--cap)),min(calc(var(--s) * var(--unit)),calc(var(--col) * var(--lead,9) / var(--under))));
   /* cellens bredde: navnet, men aldri smalere enn det måned, stempel og bilde trenger */
-  --cell:max(calc(7.7 * var(--unit)),calc(var(--k) * var(--ink)));
+  --cell:max(calc(var(--least,7.7) * var(--unit)),calc(var(--k) * var(--ink)));
   /* navnets bredde per enhet versalhøyde */
   --k:calc(var(--em) / var(--cap));
   margin-top:5px;
@@ -207,8 +207,11 @@ a.row-inner:active,.pass:active{opacity:.75}
   --under:2.15;
   flex:0 0 auto;width:var(--cell);
 }
+/* LYDPRØVE står helt ut, og stempelet og bildet skal ha plass ved siden av. */
+.row--played[data-m="0"]{--least:10.2}
 .row.row--alone{flex:0 0 100%;width:auto}
 .row--alone .row-inner{width:var(--cell);margin:0 auto}
+.row--played[data-m="0"] .row-inner{width:max(var(--cell),180px)}
 .row--played .row-inner{
   display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:20px auto;row-gap:6px;
   padding-top:5px;
@@ -311,6 +314,7 @@ svg.row-picture{background:none}
 .row--coming[data-tier="3"] .row-bar i:nth-child(n+2){display:none}
 
 /* teipen etter måneden: lengde (--w), hvor bitene slutter (--a til --f) og hvor skjevt de ligger */
+.row[data-m="0"]{--w:6;--a:2px;--b:6px;--c:0px;--d:3px;--e:5px;--f:0px;--r1:.4deg;--r2:-.5deg;--r3:.3deg}
 .row[data-m="1"]{--w:7;--a:3px;--b:9px;--c:0px;--d:2px;--e:6px;--f:0px;--r1:-.5deg;--r2:.4deg;--r3:-.3deg}
 .row[data-m="2"]{--w:7;--a:5px;--b:0px;--c:0px;--d:8px;--e:9px;--f:3px;--r1:.5deg;--r2:-.4deg;--r3:.6deg}
 .row[data-m="3"]{--w:9;--a:0px;--b:9px;--c:4px;--d:0px;--r1:-.7deg;--r2:.5deg}

@@ -2,8 +2,8 @@ import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { Setting } from "../lib/lineup";
 import type { RowMark, RowState } from "../lib/poster";
-import { openingDay } from "../lib/schedule";
-import { MONTHS } from "../lib/tour";
+import { deliveryDay, openingDay } from "../lib/schedule";
+import { SOUNDCHECK, monthName } from "../lib/tour";
 import type { TourMonth } from "../types";
 import { FROM_ARCHIVE, FROM_POSTER } from "./useClose";
 
@@ -11,6 +11,8 @@ type Props = {
   month: TourMonth;
   /** Tilstanden raden er i. Bestemt i src/lib/poster.ts. */
   state: RowState;
+  /** Åpen, men kan ikke leveres ennå. Da står dagen den kan leveres fra, der måneden ellers står. */
+  waits?: boolean;
   /** Merket på en spilt rad, eller null. Også bestemt i src/lib/poster.ts. */
   mark: RowMark | null;
   /** Det lille bildet fra beviset, som data-URL. null når raden skal ha et bilde som ikke er
@@ -57,9 +59,9 @@ export function TapedRow({ n, tier }: { n: number; tier: number }) {
 
 /** Ett navn for én måned: på plakaten, og i arkivet bak passet. Åpner billetten for måneden.
     Billetten finner raden igjen på id-en når den lukkes, og gir den fokus. */
-export default function Row({ month, state, mark, picture, setting, tier, small, archived }: Props) {
+export default function Row({ month, state, waits, mark, picture, setting, tier, small, archived }: Props) {
   const { n } = month;
-  const name = MONTHS[n - 1].name;
+  const name = monthName(n);
   const title = setting && (
     <span className="row-title">
       {setting.lines.map((line, i) => (
@@ -77,6 +79,8 @@ export default function Row({ month, state, mark, picture, setting, tier, small,
         <span className="row-when">
           <span className="row-when-word">annonseres</span> <span className="row-when-date">{openingDay(n)}</span>
         </span>
+      ) : waits || n === SOUNDCHECK ? (
+        <span className="row-month">{waits ? deliveryDay() : name}</span>
       ) : (
         /* På de små vises bare tre bokstaver av måneden. Hele navnet er der for den som får det lest opp. */
         <span className="row-month">
@@ -103,6 +107,7 @@ export default function Row({ month, state, mark, picture, setting, tier, small,
   );
 
   const classes = ["row", `row--${state}`];
+  if (waits) classes.push("row--waits");
   if (setting == null) classes.push("row--blank");
   if (setting?.tall) classes.push("row--tall");
   if (setting?.size?.alone && state !== "open" && tier !== 1) classes.push("row--alone");

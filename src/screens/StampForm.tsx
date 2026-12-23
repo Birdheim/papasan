@@ -14,7 +14,7 @@ type Props = {
 /** Der Herman stempler et delt bevis og skriver en kommentar. Han kan sende på nytt senere,
     og da erstattes begge deler. */
 export default function StampForm({ n, reaction }: Props) {
-  const { reload } = useTour();
+  const { reload, refresh } = useTour();
   const [state, dispatch] = useReducer(stampReducer, reaction, stampStart);
   const id = useId();
   const commentId = `${id}-kommentar`;
@@ -28,7 +28,11 @@ export default function StampForm({ n, reaction }: Props) {
         dispatch({ type: "sent" });
         reload();
       },
-      () => dispatch({ type: "failed" }),
+      () => {
+        dispatch({ type: "failed" });
+        /* Papasan kan ha tatt beviset bort, eller gjort det til bare sitt. Da skal det vises. */
+        refresh();
+      },
     );
   };
 

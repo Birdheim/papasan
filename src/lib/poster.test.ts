@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { Reaction, Role, TourMonth } from "../types";
 import { ROLES } from "../types";
 import {
+  currentMonth,
+  editionOf,
   keptMonths,
+  monthAt,
   pictureMonths,
   rowInput,
   rowMark,
@@ -86,26 +89,93 @@ describe("rowInput", () => {
 
   it("Papasan og publikum: åpnet når serveren har gitt oss utfordringen, uansett klokke", () => {
     for (const role of audience) {
-      expect(rowInput(march, role, before)).toEqual({ opened: true, delivered: false });
-      expect(rowInput({ ...march, challenge: null }, role, after)).toEqual({ opened: false, delivered: false });
+      expect(rowInput(march, role, before)).toEqual({ opened: true, waits: false, delivered: false });
+      expect(rowInput({ ...march, challenge: null }, role, after)).toEqual({ opened: false, waits: false, delivered: false });
     }
   });
 
   it("Herman: har utfordringen hele tiden, men måneden er åpnet først når klokka har passert", () => {
-    expect(rowInput(march, "herman", before)).toEqual({ opened: false, delivered: false });
-    expect(rowInput(march, "herman", after)).toEqual({ opened: true, delivered: false });
+    expect(rowInput(march, "herman", before)).toEqual({ opened: false, waits: false, delivered: false });
+    expect(rowInput(march, "herman", after)).toEqual({ opened: true, waits: false, delivered: false });
   });
 
   it("levert når det finnes et bevis og vi har utfordringen", () => {
     for (const role of [...audience, "herman"] as Role[]) {
-      expect(rowInput({ ...march, proof }, role, after)).toEqual({ opened: true, delivered: true });
+      expect(rowInput({ ...march, proof }, role, after)).toEqual({ opened: true, waits: false, delivered: true });
     }
   });
 
   it("et bevis uten utfordring gjør ikke raden spilt", () => {
     for (const role of [...audience, "herman"] as Role[]) {
-      expect(rowInput({ n: 3, challenge: null, proof, reaction: null }, role, after)).toEqual({ opened: false, delivered: false });
+      expect(rowInput({ n: 3, challenge: null, proof, reaction: null }, role, after)).toEqual({ opened: false, waits: false, delivered: false });
     }
+  });
+});
+
+describe("romjula: lydprøven og januar", () => {
+  const at = (iso: string) => new Date(iso);
+  const month = (n: number, proof: TourMonth["proof"] = null): TourMonth => ({
+    n,
+    challenge: n < 2 ? { title: "Tittel", text: "Tekst" } : null,
+    proof,
+    reaction: null,
+  });
+  const states = (months: TourMonth[], role: Role, now: Date) => rowStates(months.map((m) => rowInput(m, role, now)));
+  const proof = { deliveredAt: at("2026-12-24T18:00:00Z"), shared: true };
+  const LAST = at("2026-12-31T22:59:59Z");
+  const FIRST = at("2026-12-31T23:00:00Z");
+
+  it("julaften er lydprøven rød, og januar er åpen og hvit", () => {
+    for (const role of ROLES) {
+      const eve = states([month(0), month(1), month(2)], role, at("2026-12-24T17:00:00Z"));
+      expect(eve, role).toEqual(["now", "open", "coming"]);
+      expect(currentMonth([month(0), month(1), month(2)], role, at("2026-12-24T17:00:00Z")), role).toBe(0);
+    }
+  });
+
+  it("er lydprøven levert, er ingen rød før januar er her", () => {
+    expect(states([month(0, proof), month(1)], "papasan", LAST)).toEqual(["played", "open"]);
+    expect(states([month(0, proof), month(1)], "papasan", FIRST)).toEqual(["played", "now"]);
+  });
+
+  it("er den ikke levert, tar januar over fra midnatt, og den står åpen", () => {
+    expect(states([month(0), month(1)], "papasan", LAST)).toEqual(["now", "open"]);
+    expect(states([month(0), month(1)], "papasan", FIRST)).toEqual(["open", "now"]);
+  });
+
+  it("uten lydprøven er ingen rød i romjula", () => {
+    expect(states([month(1), month(2)], "papasan", LAST)).toEqual(["open", "coming"]);
+  });
+});
+
+describe("utgaven av beviset", () => {
+  const deliveredAt = new Date("2027-01-20T18:00:00Z");
+  const changedAt = new Date("2027-01-21T18:00:00Z");
+
+  it("er da det ble levert, til det blir endret", () => {
+    expect(editionOf({ deliveredAt })).toBe(deliveredAt);
+    expect(editionOf({ deliveredAt, changedAt })).toBe(changedAt);
+  });
+
+  it("er det raden henter det lille bildet for", () => {
+    const month: TourMonth = {
+      n: 0,
+      challenge: { title: "Tittel", text: "Tekst" },
+      proof: { deliveredAt, changedAt, shared: true },
+      reaction: null,
+    };
+    expect(pictureMonths([month], "mor", changedAt, true)).toEqual([{ n: 0, deliveredAt: changedAt }]);
+  });
+});
+
+describe("monthAt", () => {
+  it("finner måneden på nummeret, også lydprøven, og gir null når den ikke er med", () => {
+    const months = [1, 2].map((n): TourMonth => ({ n, challenge: null, proof: null, reaction: null }));
+    const zero: TourMonth = { ...months[0], n: 0 };
+    expect(monthAt(months, 2)).toBe(months[1]);
+    expect(monthAt(months, 0)).toBeNull();
+    expect(monthAt([zero, ...months], 0)).toBe(zero);
+    expect(monthAt([zero, ...months], 1)).toBe(months[0]);
   });
 });
 

@@ -2,8 +2,8 @@ rules_version = '2';
 
 // Hvem som får lese og skrive hva. Fire personer slipper inn.
 // Utfordringene legges inn med scripts/seed.mjs, og gjestelista for hånd i konsollen.
-// Fra siden skrives bare tre ting: Papasan leverer et bevis, Papasan deler det, og Herman
-// stempler det. Ingen sletter noe av dette.
+// Fra siden skrives bare dette: Papasan leverer et bevis, deler det, endrer det eller tar det
+// bort, og Herman stempler det. Ingen andre kan endre eller slette noe.
 // I tillegg kan Herman prøve en levering selv. Prøvebevisene ligger i trialProofs og
 // trialProofContents, som bare han slipper til i, og der kan han også slette.
 //
@@ -72,6 +72,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/trialProofContents/$(month);
     }
 
+    function reactionPath(month) {
+      return /databases/$(database)/documents/reactions/$(month);
+    }
+
     // Beviset for måneden finnes og er delt. Finnes det ikke, feiler oppslaget, og det er nei.
     function isShared(month) {
       return get(proofPath(month)).data.shared == true;
@@ -82,17 +86,22 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(fields) && request.resource.data.keys().hasAll(fields);
     }
 
-    // De tre neste er kravene til å levere og dele et bevis. De er de samme for Papasan og for
-    // Hermans prøvebevis, så en prøve som går, viser at en ekte levering også går. Hvem som får
-    // gjøre det, og hvor, står i reglene som bruker dem.
-
-    // Leveringen: én av de tolv månedene, som har åpnet, med serverens tidspunkt.
+    // Måneden har åpnet. Gjelder bare Papasans bevis: Herman får prøve før gaven er gitt.
     // Det er ingen frist: det går an å levere etter at måneden er over. Finnes ikke måneden,
     // eller er opensAt ikke et tidspunkt, feiler sammenligningen, og det er nei.
     // Oppslag: 1 (måneden).
+    function hasOpened(month) {
+      return request.time >= get(monthPath(month)).data.opensAt;
+    }
+
+    // De fire neste er kravene til å levere, dele og endre et bevis. De er de samme for Papasan og for
+    // Hermans prøvebevis, så en prøve som går, viser at en ekte levering også går når måneden
+    // har åpnet. Hvem som får gjøre det, og hvor, står i reglene som bruker dem.
+
+    // Leveringen: én av de tolv månedene, eller lydprøven (00), med serverens tidspunkt.
+    // Det gir ingen oppslag.
     function isDelivery(month) {
-      return month.matches('^(0[1-9]|1[0-2])$')
-        && request.time >= get(monthPath(month)).data.opensAt
+      return month.matches('^(0[0-9]|1[0-2])$')
         && hasExactly(['deliveredAt', 'shared'])
         && request.resource.data.deliveredAt == request.time
         && request.resource.data.shared is bool;
@@ -115,12 +124,20 @@ service cloud.firestore {
           || request.resource.data.thumb.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$'));
     }
 
-    // Delingen av et bevis som var «bare jeg». Det kan ikke tas tilbake, og ingenting annet
-    // ved beviset kan endres. Det gir ingen oppslag.
+    // Delingen av et bevis som var «bare jeg», uten at noe annet endres. Det gir ingen oppslag.
     function isSharing() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared'])
         && resource.data.shared == false
         && request.resource.data.shared == true;
+    }
+
+    // Endringen av et bevis som er levert. Når det ble levert, står fast. Endringen får sitt eget
+    // tidspunkt (changedAt), så en levering nummer to av samme måned aldri kan gå for å være en
+    // endring: den har et nytt deliveredAt, og blir nektet. Det gir ingen oppslag.
+    function isChange() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared', 'changedAt'])
+        && request.resource.data.changedAt == request.time
+        && request.resource.data.shared is bool;
     }
 
     // Gjestelista. Hver får bare slå opp seg selv.
@@ -146,10 +163,21 @@ service cloud.firestore {
       // Papasan leverer, én gang for hver måned, og bare for en måned som har åpnet.
       // Innholdet (proofContents) må skrives i samme omgang, så ingen kan levere et tomt bevis.
       // Oppslag: 4 (gjestelista 2, måneden 1, innholdet 1).
-      allow create: if hasRole('papasan') && isDelivery(month) && existsAfter(contentPath(month));
+      allow create: if hasRole('papasan') && hasOpened(month) && isDelivery(month) && existsAfter(contentPath(month));
 
-      // Papasan deler et bevis som var «bare jeg». Oppslag: 2.
-      allow update: if hasRole('papasan') && isSharing();
+      // Papasan deler et bevis som var «bare jeg», eller endrer det. Blir det «bare jeg», må
+      // stempelet tas bort i samme omgang: det finnes bare stempel på delte bevis.
+      // Oppslag: 3 (gjestelista 2, stempelet 1).
+      allow update: if hasRole('papasan')
+        && (isSharing()
+          || (isChange() && (request.resource.data.shared == true || !existsAfter(reactionPath(month)))));
+
+      // Papasan tar beviset bort. Innholdet og stempelet må gå i samme omgang, så det aldri blir
+      // liggende igjen noe av det. Filene slettes etterpå (storage.rules).
+      // Oppslag: 4 (gjestelista 2, innholdet 1, stempelet 1).
+      allow delete: if hasRole('papasan')
+        && !existsAfter(contentPath(month))
+        && !existsAfter(reactionPath(month));
     }
 
     // Selve beviset: teksten, lista over filer og det lille bildet til plakaten (thumb).
@@ -161,18 +189,28 @@ service cloud.firestore {
       allow get: if isGuest()
         && (role() == 'papasan' || (role() in ['herman', 'mor', 'minstemann'] && isShared(month)));
 
-      // Skrives bare i samme omgang som den første leveringen: beviset finnes ikke før, og
-      // finnes etter. Regelen for proofs har da allerede sjekket måneden og at den har åpnet.
+      // Leveringen: skrives bare i samme omgang som beviset, som ikke finnes før, og finnes
+      // etter. Regelen for proofs har da allerede sjekket måneden og at den har åpnet.
       // Oppslag: 4 (gjestelista 2, beviset før 1, beviset etter 1).
       // Sammen med proofs er det 8 i én omgang, der grensen er 20.
       allow create: if hasRole('papasan')
         && !exists(proofPath(month))
         && existsAfter(proofPath(month))
         && isContent();
+
+      // Endringen: skrives bare i samme omgang som changedAt i proofs. Oppslag: 3.
+      allow update: if hasRole('papasan')
+        && getAfter(proofPath(month)).data.changedAt == request.time
+        && isContent();
+
+      // Tas bort sammen med beviset, og aldri alene. Oppslag: 3.
+      // Endringen og slettingen er høyst 10 oppslag i én omgang, der grensen er 20.
+      allow delete: if hasRole('papasan') && !existsAfter(proofPath(month));
     }
 
     // Hermans stempel og kommentar. Alle fire får lese dem. Det finnes bare stempel på delte
-    // bevis, og et delt bevis slutter aldri å være delt, så det er ikke noe å skjule her.
+    // bevis: slutter et bevis å være delt, eller tas det bort, går stempelet i samme omgang.
+    // Derfor er det ikke noe å skjule her.
     match /reactions/{month} {
       // Oppslag: 2.
       allow read: if knownGuest();
@@ -185,21 +223,26 @@ service cloud.firestore {
         && request.resource.data.comment is string
         && request.resource.data.comment.size() <= 1000
         && request.resource.data.stampedAt == request.time;
+
+      // Papasan tar stempelet med seg når beviset tas bort, eller blir «bare jeg».
+      // Et stempel på et delt bevis får han ikke røre. Oppslag: 3.
+      allow delete: if hasRole('papasan')
+        && (!existsAfter(proofPath(month)) || getAfter(proofPath(month)).data.shared == false);
     }
 
-    // Hermans prøvebevis: han leverer og deler selv, for å se at det virker. Bare han får lese,
-    // skrive og slette her. Kravene er de samme som til Papasans bevis, også at måneden har
-    // åpnet. Å slette går alltid, også når det ikke er noe der, så en sletting som stoppet
-    // halvveis, kan gjøres om igjen.
+    // Hermans prøvebevis: han leverer, deler og endrer selv, for å se at det virker. Bare han får lese,
+    // skrive og slette her. Kravene er de samme som til Papasans bevis, bortsett fra at måneden
+    // ikke må ha åpnet. Å slette går alltid, også når det ikke er noe der, så en sletting som
+    // stoppet halvveis, kan gjøres om igjen.
     match /trialProofs/{month} {
       // Oppslag: 2.
       allow read, delete: if hasRole('herman');
 
-      // Oppslag: 4 (gjestelista 2, måneden 1, innholdet 1).
+      // Oppslag: 3 (gjestelista 2, innholdet 1).
       allow create: if hasRole('herman') && isDelivery(month) && existsAfter(trialContentPath(month));
 
       // Oppslag: 2.
-      allow update: if hasRole('herman') && isSharing();
+      allow update: if hasRole('herman') && (isSharing() || isChange());
     }
 
     // Innholdet i prøvebeviset. Heller ikke her kan hele samlingen leses i ett.
@@ -208,10 +251,15 @@ service cloud.firestore {
       allow get, delete: if hasRole('herman');
 
       // Oppslag: 4 (gjestelista 2, beviset før 1, beviset etter 1).
-      // Sammen med trialProofs er det 8 i én omgang, der grensen er 20.
+      // Sammen med trialProofs er det 7 i én omgang, der grensen er 20.
       allow create: if hasRole('herman')
         && !exists(trialProofPath(month))
         && existsAfter(trialProofPath(month))
+        && isContent();
+
+      // Oppslag: 3.
+      allow update: if hasRole('herman')
+        && getAfter(trialProofPath(month)).data.changedAt == request.time
         && isContent();
     }
 
