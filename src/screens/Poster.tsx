@@ -1,91 +1,104 @@
-import { useState } from "react";
-import { Link, Outlet, useMatch } from "react-router-dom";
+import { useEffect, useMemo, type Ref } from "react";
+import { Link } from "react-router-dom";
 import { proofsOn } from "../firebase";
 import { now } from "../lib/clock";
-import { keptMonths, rowInput, rowMark, rowStates, type RowMark, type RowState } from "../lib/poster";
-import { openingDay } from "../lib/schedule";
-import { MONTHS } from "../lib/tour";
+import { faceOf } from "../lib/faces";
+import { lineup } from "../lib/lineup";
+import { rowInput, rowMark, rowStates } from "../lib/poster";
+import { loadFaces } from "../stage/faces";
 import { useTour } from "../tour/context";
-import type { TourMonth } from "../types";
-import Checking from "./Checking";
+import type { Role, TourMonth } from "../types";
 import Logo from "./Logo";
-import NoContact from "./NoContact";
+import Row, { TapedRow } from "./Row";
 import { FROM_POSTER } from "./useClose";
+import { usePictures } from "./usePictures";
 
-/** Plakaten: tolv rader, én per måned. Billetten legger seg over når en rad åpnes. */
-export default function Poster() {
-  const { tour, role, reload } = useTour();
-  const ticketOpen = useMatch("/m/:n") != null;
+type Props = {
+  /** De tolv månedene, eller null: da er alle navnene teipet over, som fra døra. */
+  months: TourMonth[] | null;
+  ref?: Ref<HTMLElement>;
+};
 
-  /* Etter en levering, en deling eller et stempel hentes turnéen på nytt. Da står månedene vi
-     hadde til svaret kommer, så billetten ikke blir borte under den som ser på. */
-  const [kept, setKept] = useState<TourMonth[] | null>(null);
-  const months = keptMonths(kept, tour);
-  if (months !== kept) setKept(months);
+/* Størrelsen på de tolv teipede navnene fra døra: ett stort, ett mellomstort, og så mindre. */
+const DOOR_TIERS = [0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3];
 
-  if (tour.status === "no-contact") return <NoContact onRetry={reload} />;
-  if (months == null) return <Checking />;
-
-  const clock = now();
-  const states = rowStates(months.map((month) => rowInput(month, role, clock)));
-
-  return (
-    <>
-      <main className="plain poster" inert={ticketOpen}>
+/** Plakaten: tolv navn, ett per måned, satt som på en festivalplakat. Måneden som gjelder nå,
+    står øverst og rød. En billett legger seg over når et navn åpnes. */
+export default function Poster({ months, ref }: Props) {
+  const { role } = useTour();
+  if (months == null || role == null) {
+    return (
+      <main className="poster poster--door" ref={ref} tabIndex={-1}>
         <header className="poster-top">
           <h1 className="poster-logo">
             <Logo />
           </h1>
-          <Link className="pass" to="/backstage" state={FROM_POSTER}>
-            <img src={`${import.meta.env.BASE_URL}aaa-mark.svg`} alt="" width={36} height={30} />
-            BACKSTAGE
-          </Link>
         </header>
-        <ol className="rows" role="list">
-          {months.map((month, i) => (
-            <Row key={month.n} month={month} state={states[i]} mark={rowMark(states[i], month, role, proofsOn)} />
+        <ol className="rows" role="list" aria-hidden="true">
+          {DOOR_TIERS.map((tier, i) => (
+            <TapedRow key={i} n={i + 1} tier={tier} />
           ))}
         </ol>
       </main>
-      <Outlet context={months} />
-    </>
+    );
+  }
+  return (
+    <main className={role === "herman" ? "poster poster--herman" : "poster"} ref={ref} tabIndex={-1}>
+      <header className="poster-top">
+        <h1 className="poster-logo">
+          <Logo />
+        </h1>
+        <Link className="pass" to="/backstage" state={FROM_POSTER}>
+          <img src={`${import.meta.env.BASE_URL}aaa-mark.svg`} alt="" width={40} height={33} />
+          BACKSTAGE
+        </Link>
+      </header>
+      <Months months={months} role={role} />
+    </main>
   );
 }
 
-function Row({ month, state, mark }: { month: TourMonth; state: RowState; mark: RowMark | null }) {
-  const title = month.challenge?.title;
-  const body = (
-    <>
-      <span className="row-month">{MONTHS[month.n - 1].name}</span>
-      {title == null ? (
-        <span className="row-bar" aria-hidden="true" />
-      ) : state === "played" ? (
-        <s className="row-title">{title}</s>
-      ) : (
-        <span className="row-title">{title}</span>
-      )}
-      {mark && <span className="row-mark">{mark === "new-proof" ? "NYTT BEVIS" : "GJORT"}</span>}
-      {state === "coming" && <span className="row-when">annonseres {openingDay(month.n)}</span>}
-    </>
+function Months({ months, role }: { months: TourMonth[]; role: Role }) {
+  /* De små bildene til de spilte radene. De kommer etter at plakaten står der. */
+  const pictures = usePictures(months);
+
+  const clock = now();
+  const states = rowStates(months.map((month) => rowInput(month, role, clock)));
+  const key = states.join();
+  const { lead, small, placed } = useMemo(
+    () =>
+      lineup(
+        months.map(({ n, challenge }, i) => ({
+          state: states[i],
+          title: challenge?.title ?? null,
+          face: faceOf(n, challenge?.typeface),
+        })),
+      ),
+    /* states er en ny liste hver gang. key er det samme når innholdet er det. */
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [months, key],
   );
+  useEffect(() => loadFaces(placed.flatMap(({ setting }) => setting?.face ?? [])), [placed]);
+
+  /* Hovednavnet står først på arket, og først for tastatur og skjermleser også. */
+  const order = months.map((_, i) => i);
+  const red = states.indexOf("now");
+  if (red > 0) order.unshift(...order.splice(red, 1));
+
   return (
-    <li className={`row row--${state}`}>
-      {/* En rad åpner billetten sin bare når vi har noe å vise på den. */}
-      {title == null ? (
-        <div className="row-inner" id={`rad-${month.n}`} tabIndex={-1}>
-          {body}
-        </div>
-      ) : (
-        <Link
-          className="row-inner"
-          id={`rad-${month.n}`}
-          to={`/m/${month.n}`}
-          state={FROM_POSTER}
-          aria-current={state === "now" ? "true" : undefined}
-        >
-          {body}
-        </Link>
-      )}
-    </li>
+    <ol className="rows" role="list" style={lead == null ? undefined : { ["--lead" as string]: lead.toFixed(4) }}>
+      {order.map((i) => (
+        <Row
+          key={i}
+          month={months[i]}
+          state={states[i]}
+          mark={rowMark(states[i], months[i], role, proofsOn)}
+          picture={pictures.get(months[i].n)}
+          setting={placed[i].setting}
+          tier={placed[i].tier}
+          small={small}
+        />
+      ))}
+    </ol>
   );
 }

@@ -26,7 +26,7 @@ export default function ProofStub({ n, month, parts }: Props) {
     <div className="stub">
       {parts.form && <ProofForm n={n} />}
       {parts.sharing && <Sharing n={n} shared={parts.sharing === "shared"} arrived={openedWithForm} />}
-      {parts.content && <ProofView n={n} />}
+      {parts.content && month.proof && <ProofView n={n} deliveredAt={month.proof.deliveredAt} />}
       {parts.reaction && month.reaction && <ReactionView reaction={month.reaction} />}
       {parts.stampForm && <StampForm n={n} reaction={month.reaction} />}
     </div>

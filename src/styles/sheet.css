@@ -1,0 +1,355 @@
+/* PAPASAN på turné – plakaten.
+   En festivalplakat: svart ark, logoen i full bredde, og under den navnene. Måneden som gjelder nå, står
+   rett under logoen: rød, så bred som arket, og alltid det største på arket. Så kommer månedene som er
+   spilt eller åpnet, hver i sin skrift, og sist de som kommer: navn som er teipet over.
+   Det som er lagt på arket for hånd (teip, stempel, bilde, pass), ligger oppå trykket. Trykket er slitt.
+   Slitasjen er bilder som er laget på forhånd (src/assets/print): nettleseren regner ikke ut noe av den. */
+
+/* Reserveskrift for Anton: er nettskriften sperret eller sen, settes trykket i en smal
+   skrift telefonen har, krympet til den ikke er bredere enn Anton. Alle skriftene på menyen er bredere
+   enn Anton, så de faller også trygt hit. */
+@font-face{font-family:"Anton reserve 1";src:local("Impact");font-weight:100 900;size-adjust:88%}
+@font-face{font-family:"Anton reserve 2";src:local("HelveticaNeue-CondensedBold");font-weight:100 900;size-adjust:84%}
+@font-face{font-family:"Anton reserve 3";src:local("Arial Narrow Bold"),local("ArialNarrow-Bold");font-weight:100 900;size-adjust:79%}
+@font-face{font-family:"Anton reserve 4";src:local("Arial Bold"),local("Arial-BoldMT"),local("Helvetica Bold"),local("Helvetica-Bold"),local("Roboto Bold"),local("Roboto-Bold");font-weight:100 900;size-adjust:65%}
+
+:root{
+  --black:#0D0C0B;
+  --paper:#F1EDE2;
+  --red:#E23A22;
+  /* stempelrødt: stemplene, så det ene røde navnet er alene om den fulle røde */
+  --stamp-red:#C22F1A;
+  --muted:#A8A39A;
+  --line:#55514A;
+
+  --reserve:"Anton reserve 1","Anton reserve 2","Anton reserve 3","Anton reserve 4",sans-serif;
+
+  /* stripa med vegg på hver side: 9 px ved 320, 11 ved 390, 12 ved 430 */
+  --wall:clamp(8px,2.8vw,14px);
+  /* arkets marg */
+  --pad:14px;
+  --sheet:calc(min(100vw,480px) - 2 * var(--wall));
+  /* satsbredden: arket uten margene. Alle størrelser i programmet er brøker av den, så arket er
+     det samme arket på alle telefoner. */
+  --col:calc(var(--sheet) - 2 * var(--pad));
+  /* mellom to navn på samme linje: aldri mindre */
+  --gap:24px;
+  /* den minste høyden (versalhøyde) et navn settes i: 20 px ved 390, 16 ved 320 */
+  --unit:calc((var(--col) - var(--gap)) / 15.6);
+  /* teipens bredde: én rull */
+  --tape:15px;
+  /* bildet fra beviset: 44 x 33 ved 390 */
+  --pic:calc(2.15 * var(--unit));
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{background:var(--black);-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  margin:0;
+  background:var(--black);color:var(--paper);
+  font-family:Anton,var(--reserve);font-size:16px;line-height:1;
+  -webkit-tap-highlight-color:transparent;
+}
+a{color:inherit;text-decoration:none}
+
+/* ---------- Arket ---------- */
+
+.poster{
+  position:relative;
+  width:var(--sheet);margin:0 auto;z-index:1;
+  padding:0 var(--pad) 22px;
+  background:var(--black);
+  /* limt flatt på veggen: papirets hvite kjerne i den skårne kanten, og ingen skygge som løfter arket */
+  box-shadow:0 0 0 1px rgba(241,237,226,.55),0 1px 1px rgba(0,0,0,.45);
+}
+/* Logoen står så langt nede at passet går klar av toppen på den tredje A-en, på alle bredder. */
+.poster-top{position:relative;padding-top:max(30px,calc(79px - .111 * var(--col)))}
+.poster-logo{position:relative;margin:0}
+/* Logoen er slitt trykk, som hovednavnet. Fila er urørt. Slitasjen ligger oppå som prikker i arkets
+   egen svart (arket er én flat svart, så en svart prikk på en bokstav er et hull i sverten): det slitte
+   trykket over navnet (de øverste 80 prosentene), det ru blekket over linja under (for liten til det
+   første). Kommer prikkene sent eller aldri, står trykket der uslitt. Ingenting venter på dem. */
+.logo{display:block;width:100%;height:auto}
+.poster-logo::before,.poster-logo::after{content:"";position:absolute;left:0;right:0;pointer-events:none}
+.poster-logo::after{top:0;height:80%;background:url(../assets/print/press.png) 0 0 / 400px 200px}
+.poster-logo::before{top:80%;bottom:0;background:url(../assets/print/ink.png) -31px -77px / 160px 160px}
+
+/* Passet: en ting, ikke trykk. Et laminert kort med hull til snora, teipet rett på arket innenfor
+   kanten, med samme teip som ligger over navnene. Det henger rett. */
+.pass{
+  position:absolute;right:calc(10px - var(--pad));top:9px;z-index:2;
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  width:74px;padding:16px 0 4px;
+  border-radius:3px;
+  background:var(--paper);color:var(--black);
+  font-size:16px;line-height:1;letter-spacing:0;
+}
+.pass img{display:block;width:31px;height:auto}
+/* hullet til snora */
+.pass::before{
+  content:"";position:absolute;left:50%;top:10px;
+  width:18px;height:5px;margin-left:-9px;border-radius:3px;
+  background:var(--black);
+}
+/* teipbiten som holder det */
+.pass::after{
+  content:"";position:absolute;left:-7px;right:-7px;top:-6px;height:13px;
+  background:url(../assets/print/tape.png) -523px 0 / auto 100% repeat-x;
+  clip-path:polygon(2px 0,100% 0,calc(100% - 3px) 100%,0 100%);
+}
+
+/* ---------- Programmet ---------- */
+
+.rows{
+  list-style:none;margin:14px 0 0;padding:0;
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;
+  gap:18px var(--gap);
+  text-transform:uppercase;
+}
+.row{
+  /* skriften er en nøkkel på utfordringen (data-face); uten nøkkel: Anton */
+  --face:Anton;--cap:.859;--lift:.061;--sink:.08;--acc:.37;--wght:400;--case:uppercase;
+}
+/* Tallene er de samme som i src/lib/faces.json, og kommer fra den samme målingen. */
+.row[data-face="anton"]{--face:Anton;--cap:0.859;--lift:0.061;--sink:0.08;--acc:0.37}
+.row[data-face="ultra"]{--face:Ultra;--cap:0.719;--lift:0.151;--sink:0.13;--acc:0.28}
+.row[data-face="sancreek"]{--face:Sancreek;--cap:0.763;--lift:0.067;--sink:0.17;--acc:0.231}
+.row[data-face="grenze"]{--face:"Grenze Gotisch";--cap:0.626;--lift:0.234;--sink:0.14;--acc:0.254;--wght:900;--case:none}
+.row[data-face="shrikhand"]{--face:Shrikhand;--cap:0.666;--lift:0.134;--sink:0.2;--acc:0.252}
+.row[data-face="bungee"]{--face:Bungee;--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.252}
+.row[data-face="rozha"]{--face:"Rozha One";--cap:0.56;--lift:0.23;--sink:0.21;--acc:0.207}
+.row[data-face="marker"]{--face:"Permanent Marker";--cap:0.74;--lift:0.15;--sink:0.11;--acc:0.329}
+.row[data-face="caprasimo"]{--face:Caprasimo;--cap:0.676;--lift:0.164;--sink:0.16;--acc:0.26}
+.row[data-face="protest"]{--face:"Protest Strike";--cap:0.72;--lift:0.14;--sink:0.14;--acc:0.211}
+
+.row-inner{display:block}
+/* det som kan trykkes, er aldri lavere enn 44 px */
+a.row-inner{min-height:44px;min-width:44px}
+div.row-inner:focus{outline:none}
+a.row-inner:active,.pass:active{opacity:.75}
+
+/* Navnet. Row.tsx setter --em på raden: bredden av den bredeste linja, i em, i radens skrift.
+   Hver linje ligger i sin span.row-line (én, eller to når navnet er brutt ved et mellomrom).
+   Linjeboksen er skåret til versalhøyden (--lift over, --sink under), så det som står over og under
+   et navn, står like langt fra bokstavene i alle skriftene. */
+.row-title{
+  display:flex;flex-direction:column;
+  font-family:var(--face),var(--reserve);font-weight:var(--wght);
+  text-transform:var(--case);
+  line-height:1;letter-spacing:0;white-space:nowrap;
+}
+.row-title::first-letter{text-transform:uppercase}
+.row-line{display:block;margin-top:calc(var(--lift) * -1em);margin-bottom:calc(var(--sink) * -1em)}
+.row-line + .row-line{margin-top:calc((var(--cap) * .16 - var(--lift)) * 1em)}
+.row-line:first-child::first-letter{text-transform:uppercase}
+/* et navn med ring eller aksent (Å, É) får plass til den over seg; klassen kommer fra lineup.ts */
+.row--tall .row-line:first-child{margin-top:calc((var(--acc) - var(--lift)) * 1em)}
+.row-name{display:block}
+
+/* Måneden: Anton, hvit, på én fast plass i hver celle (øverst til venstre, rett over navnet). */
+.row-month{display:block;font-size:20px;line-height:1;letter-spacing:.04em;white-space:nowrap}
+/* I cellene står måneden med tre bokstaver. Resten av navnet er i teksten, men tar ingen plass. */
+.row-month-rest{font-size:0}
+
+/* ---------- Nå: hovednavnet ---------- */
+/* Rett under logoen, hele linja, rødt. Hovednavnet står først i lista, så det også er først
+   for tastatur og skjermleser. Høyden på versalene er minst 1,9 ganger noe annet navn:
+   Poster.tsx setter --lead på lista (versalhøyden som brøk av satsbredden), og de andre navnene får aldri
+   mer enn --lead / 1,9. */
+.row.row--now{flex:0 0 100%}
+.row--now .row-inner{display:flex;flex-direction:column;align-items:center;padding:2px 0 6px}
+.row--now .row-month{font-size:26px;letter-spacing:.05em}
+.row--now .row-month-rest{font-size:inherit}
+.row--now .row-title{
+  align-items:center;
+  margin-top:max(14px,.15em);
+  font-size:min(calc(var(--col) * .44),calc(var(--col) / var(--em)));
+  color:var(--red);
+  position:relative;
+}
+/* slitt trykk: prikkene ligger oppå navnet (se logoen) */
+.row--now .row-title::after{
+  content:"";position:absolute;inset:-6px -4px;pointer-events:none;
+  background:url(../assets/print/press.png) -137px -61px / 400px 200px;
+}
+/* Et hovednavn under ca. 40 px tåler ikke det slitte trykket (det spiser bokstavene). Raden får
+   row--small når --lead er under 0,125; da får det samme ru blekk som stemplene. */
+.row--now.row--small .row-title::after{background:url(../assets/print/ink.png) 0 0 / 160px 160px}
+/* ---------- Spilt og åpen: programmet ---------- */
+/* src/lib/lineup.ts legger ut programmet og setter --s på raden: versalhøyden i enheter (--unit).
+   To spilte navn som får plass sammen, deler linje og er like store; et navn som står alene
+   (klassen row--alone), settes så bredt som linja tillater. Alt er brøker av satsbredden, så de samme
+   navnene deler linje på alle telefoner. */
+.row--played,.row--open,.poster--herman .row--coming{
+  /* versalhøyden: det som er regnet ut, men aldri mer enn hovednavnet delt på --under,
+     og aldri så lite at skriften kommer under 16 px */
+  --ink:max(calc(16px * var(--cap)),min(calc(var(--s) * var(--unit)),calc(var(--col) * var(--lead,9) / var(--under))));
+  /* cellens bredde: navnet, men aldri smalere enn det måned, stempel og bilde trenger */
+  --cell:max(calc(7.7 * var(--unit)),calc(var(--k) * var(--ink)));
+  /* navnets bredde per enhet versalhøyde */
+  --k:calc(var(--em) / var(--cap));
+  margin-top:5px;
+}
+.row--played .row-title,.row--open .row-title,.poster--herman .row--coming .row-title{font-size:calc(var(--ink) / var(--cap))}
+.row--played,.poster--herman .row--coming:not([data-tier="1"]){
+  --under:2.15;
+  flex:0 0 auto;width:var(--cell);
+}
+.row.row--alone{flex:0 0 100%;width:auto}
+.row--alone .row-inner{width:var(--cell);margin:0 auto}
+.row--played .row-inner{
+  display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:20px auto;row-gap:6px;
+  padding-top:5px;
+}
+.row--played .row-month{grid-area:1 / 1;align-self:end}
+.row--played .row-name{grid-area:2 / 1 / 3 / 3}
+
+/* Beviset: et bilde som er klippet ut og limt på arket, og stempelet slått over hjørnet av det.
+   Begge står i enden av månedslinja og stikker opp i luften over den. */
+.row-picture{
+  grid-area:1 / 2;justify-self:end;align-self:end;
+  display:block;width:var(--pic);height:calc(var(--pic) * .75);
+  object-fit:cover;background:var(--muted);
+  filter:grayscale(1) contrast(1.4);
+}
+/* Plassen til et bilde som ikke er der ennå, eller som beviset ikke har. */
+svg.row-picture{background:none}
+.row-mark{
+  grid-area:1 / 2;justify-self:end;align-self:end;z-index:1;
+  margin-bottom:-4px;
+  padding:2px 5px 2px 6px;
+  border:2px solid;color:var(--stamp-red);
+  font-size:clamp(18px,var(--unit),20px);line-height:1;letter-spacing:.06em;white-space:nowrap;
+  transform:rotate(-4deg);
+  position:relative;
+}
+/* ru blekk: prikkene ligger oppå stempelet, på et nytt sted for hver måned */
+.row-mark::after{
+  content:"";position:absolute;inset:-2px;pointer-events:none;
+  background:url(../assets/print/ink.png) calc(var(--w,5) * -17px) calc(var(--w,5) * -9px) / 160px 160px;
+}
+.row-picture + .row-mark{margin-right:calc(var(--pic) - 8px)}
+/* NYTT BEVIS (Hermans ark): samme plass som GJORT, men en hvit lapp med svart skrift. Ikke stemplet ennå. */
+.row-mark--new{
+  width:min-content;white-space:normal;
+  margin-bottom:-3px;
+  padding:2px 5px 3px;border:0;
+  background:var(--paper);color:var(--black);
+  font-size:16px;letter-spacing:.03em;
+  transform:none;
+}
+.row-mark--new::after{content:none}
+
+/* Åpen, ikke levert: egen linje og større enn de spilte. Måneden over navnet, ingenting annet. */
+.row.row--open{--under:1.9;flex:0 0 100%}
+.row--open .row-inner{display:grid;width:fit-content;margin:0 auto;row-gap:7px;justify-items:start}
+
+/* ---------- Kommer: navnet er teipet over ---------- */
+/* Teipen kommer fra én rull, så alle bitene er like brede. Et stort navn trenger tre biter, et
+   mellomstort to, et lite én. Bitene ligger litt skjevt og slutter ikke på samme sted.
+   Over teipen står datoen den tas av. Ordet «annonseres» står bare på den første. */
+.row.row--coming{
+  --w:5;
+  flex:1 1 var(--basis);max-width:var(--most);
+}
+.row--coming[data-tier="1"]{--basis:100%;--most:100%;--when:22px}
+.row--coming[data-tier="2"]{--basis:38%;--most:50%;--when:18px}
+.row--coming[data-tier="3"]{--basis:27%;--most:33%;--when:16px}
+.row--coming .row-inner{display:flex;flex-direction:column;align-items:center;gap:7px}
+.row-when{
+  display:block;
+  color:var(--muted);
+  font-size:var(--when);line-height:1;letter-spacing:.02em;white-space:nowrap;
+}
+.row-when-word{text-transform:lowercase}
+.row-when-date{color:var(--paper)}
+.row--coming:not([data-tier="1"]) .row-when-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+.row-bar{
+  display:flex;flex-direction:column;
+  width:calc(44% + var(--w) * 5.6%);
+}
+/* Hver bit er et stykke av det samme bildet av rullen (print/tape.png: fargen, hullene og den ru kanten),
+   tatt fra et nytt sted for hver bit og hver måned (--w). */
+.row-bar i{
+  display:block;height:var(--tape);
+  background:url(../assets/print/tape.png) calc(var(--w,5) * -13px - var(--at,0px)) 0 / auto 100% repeat-x;
+  margin-left:var(--a,0px);margin-right:var(--b,0px);
+  transform:rotate(var(--r1,0deg));
+  clip-path:polygon(0 0,calc(100% - 2px) 0,100% 55%,calc(100% - 1px) 100%,3px 100%,1px 40%);
+}
+.row-bar i:nth-child(2){--at:97px}
+.row-bar i:nth-child(3){--at:211px}
+.row-bar i:nth-child(4){--at:389px}
+.row-bar i:nth-child(5){--at:61px}
+.row-bar i:nth-child(6){--at:283px}
+.row-bar i:nth-child(7){--at:401px}
+.row-bar i + i{
+  margin-top:-3px;margin-left:var(--c,0px);margin-right:var(--d,0px);
+  transform:rotate(var(--r2,0deg));
+  clip-path:polygon(2px 0,100% 0,calc(100% - 3px) 60%,calc(100% - 2px) 100%,0 100%,1px 50%);
+}
+.row-bar i + i + i{
+  margin-left:var(--e,0px);margin-right:var(--f,0px);
+  transform:rotate(var(--r3,0deg));
+  clip-path:polygon(0 0,calc(100% - 3px) 0,calc(100% - 1px) 45%,100% 100%,2px 100%,3px 50%);
+}
+/* to biter på nivå 2, én på nivå 3 */
+.row--coming:not([data-tier="1"]):not([data-tier="0"]) .row-bar i:nth-child(n+3){display:none}
+.row--coming[data-tier="3"] .row-bar i:nth-child(n+2){display:none}
+
+/* teipen etter måneden: lengde (--w), hvor bitene slutter (--a til --f) og hvor skjevt de ligger */
+.row[data-m="1"]{--w:7;--a:3px;--b:9px;--c:0px;--d:2px;--e:6px;--f:0px;--r1:-.5deg;--r2:.4deg;--r3:-.3deg}
+.row[data-m="2"]{--w:7;--a:5px;--b:0px;--c:0px;--d:8px;--e:9px;--f:3px;--r1:.5deg;--r2:-.4deg;--r3:.6deg}
+.row[data-m="3"]{--w:9;--a:0px;--b:9px;--c:4px;--d:0px;--r1:-.7deg;--r2:.5deg}
+.row[data-m="4"]{--w:5;--a:4px;--b:0px;--c:0px;--d:6px;--r1:.6deg;--r2:-.8deg}
+.row[data-m="5"]{--w:3;--a:0px;--b:5px;--c:6px;--d:0px;--r1:-.4deg;--r2:.9deg}
+.row[data-m="6"]{--w:8;--a:7px;--b:0px;--c:0px;--d:4px;--r1:.8deg;--r2:-.3deg}
+.row[data-m="7"]{--w:9;--a:0px;--b:6px;--c:3px;--d:0px;--r1:-.9deg;--r2:.4deg}
+.row[data-m="8"]{--w:2;--a:3px;--b:0px;--c:0px;--d:5px;--r1:1.1deg;--r2:-.6deg}
+.row[data-m="9"]{--w:6;--a:0px;--b:7px;--c:5px;--d:0px;--r1:-.6deg;--r2:.7deg}
+.row[data-m="10"]{--w:8;--a:6px;--b:0px;--c:0px;--d:3px;--e:4px;--f:7px;--r1:.5deg;--r2:-.7deg;--r3:.3deg}
+.row[data-m="11"]{--w:4;--a:0px;--b:4px;--c:5px;--d:0px;--e:0px;--f:6px;--r1:-.8deg;--r2:.6deg;--r3:-.4deg}
+.row[data-m="12"]{--w:6;--a:2px;--b:0px;--c:0px;--d:7px;--e:5px;--f:0px;--r1:.7deg;--r2:-.5deg;--r3:.4deg}
+
+:where(.pass,a.row-inner):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
+
+/* ---------- Hermans ark: han ser alle tolv. De som kommer, er navn han ser gjennom teipen. ---------- */
+.poster--herman .row--coming .row-inner{display:grid;justify-items:start;gap:0;row-gap:8px}
+.poster--herman .row--coming .row-when{grid-area:1 / 1}
+.poster--herman .row--coming .row-title{grid-area:2 / 1}
+.poster--herman .row--coming .row-bar{grid-area:2 / 1;align-self:center;width:calc(100% + 10px);margin:0 -5px;opacity:.62;--tape:calc(var(--ink) * .7)}
+.poster--herman .row--coming .row-bar i:nth-child(n+3){display:none}
+.poster--herman .row--coming{max-width:none}
+/* En måned han ikke har skrevet ennå: bare teip, like stor som et navn på seks bokstaver. */
+.poster--herman .row--blank{--em:2.6;--s:3.2}
+.poster--herman .row--blank .row-bar{width:var(--cell);margin:0;opacity:1}
+.poster--herman .row--coming[data-tier="1"]{--under:1.9;flex:0 0 100%}
+.poster--herman .row--coming[data-tier="1"] .row-inner{width:fit-content;margin:0 auto}
+.poster--herman .row--coming[data-tier="1"] .row-bar i:nth-child(3){display:block}
+.poster--herman .row--coming:not([data-tier="1"]) .row-when{--when:18px}
+
+/* ---------- Fra døra: arket på avstand, før noen er sluppet inn. Logoen og tolv navn under teip. ---------- */
+.poster--door .row--coming[data-tier="0"]{--basis:100%;--most:100%;margin-top:14px}
+.poster--door .row--coming[data-tier="0"] .row-bar{width:100%}
+.poster--door .row--coming[data-tier="0"] .row-bar i:nth-child(odd){margin-left:var(--a);margin-right:var(--b);transform:rotate(var(--r1))}
+.poster--door .row--coming[data-tier="0"] .row-bar i:nth-child(even){margin-left:var(--c);margin-right:var(--d);transform:rotate(var(--r2))}
+.poster--door .row--coming[data-tier="0"] .row-bar i:nth-child(3n){margin-left:var(--e);margin-right:var(--f);transform:rotate(var(--r3))}
+
+/* ---------- Bredder ---------- */
+/* Smale telefoner: datoene står to og to, ikke tre og tre, og bildet fra beviset er smalere. */
+@media (max-width:359px){
+  :root{--pic:calc(1.75 * var(--unit))}
+  .row-mark{padding-left:5px;padding-right:4px;letter-spacing:.04em}
+  .row-picture + .row-mark{margin-right:calc(var(--pic) - 10px)}
+  .row--now .row-month{font-size:24px}
+  .row--coming[data-tier="3"]{--basis:38%;--most:50%}
+  .row--coming[data-tier="1"]{--when:20px}
+}
+/* Under 300 px (en 320-telefon med 125 % tekst): spilte navn står ett og ett, så stempelet går klar av måneden. */
+@media (max-width:299px){
+  .row.row--played{flex:0 0 100%;width:auto}
+  /* 136 px: tre bokstaver, stempelet og bildet ved siden av hverandre når enheten er på sitt minste */
+  .row--played .row-inner{width:max(var(--cell),136px);margin:0 auto}
+}

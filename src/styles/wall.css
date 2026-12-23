@@ -1,0 +1,133 @@
+/* PAPASAN på turné – veggen plakaten henger på, og døra.
+   Veggen er bilder som er laget på forhånd (src/assets/wall). Alt som beveger seg, er skrevet her og i
+   src/stage: gangen fra døra bort til plakaten, og teipen som tas av en ny måned. */
+
+:root{
+  --font-display:Anton,var(--reserve);
+  --font-body:Archivo,sans-serif;
+  /* vegg over arket: aldri mer enn 12 px på en telefon */
+  --top:12px;
+  /* vegg under arket når arket er lengre enn vinduet (ellers: resten av vinduet, se html.fits) */
+  --under:100px;
+  /* marg på døra og billetten */
+  --edge:20px;
+  /* døra: arket sett på avstand. Stage.tsx setter de nøyaktige tallene før første bilde. */
+  --door-s:.66;
+  --door-y:calc(11.5vh - var(--top));
+}
+body{position:relative}
+/* Måler det lille vinduet (Safari med stolpene ute), så «arket får plass» ikke skifter når stolpene folder seg. */
+.small-window{position:fixed;left:0;top:0;width:0;height:100vh;height:100svh;visibility:hidden;pointer-events:none}
+
+/* ---------- Scenen: veggen og arket ---------- */
+
+.stage{
+  position:relative;overflow:hidden;overflow:clip;
+  min-height:100vh;min-height:100dvh;
+  background:var(--black);
+}
+/* Den ene tingen som noen gang flyttes: veggen og arket sammen. Festepunktet er arkets øvre midtpunkt,
+   som også er veggens 0,0. Når siden står stille, har den ingen transform. */
+.walk{
+  position:relative;
+  min-height:100vh;min-height:100dvh;
+  padding:var(--top) 0 var(--under);
+  transform-origin:50% var(--top);
+}
+/* arket får plass i vinduet: siden er nøyaktig ett vindu, og veggen under arket er det som er igjen */
+html.fits .walk{padding-bottom:0}
+.poster:focus{outline:none}
+
+/* Veggen: en boks uten størrelse der 0,0 er arkets øvre midtpunkt. Bildene legges i veggens egne mål
+   (CSS-px) fra src/stage/wall.ts. De tones inn når de er dekodet; teksten venter aldri på dem. */
+.wall{position:absolute;left:50%;top:var(--top);width:0;height:0;z-index:0;pointer-events:none}
+.wall img{
+  position:absolute;display:block;max-width:none;
+  -webkit-user-select:none;user-select:none;
+  opacity:0;
+}
+.wall img.in{opacity:1;transition:opacity .2s linear}
+/* Utenfor bildene er siden svart. Der veggen slutter i bredden (vinduer bredere enn 1520 px), tones
+   kanten ut i stedet for å stå som en strek. */
+.wall::before,.wall::after{content:"";position:absolute;top:-420px;height:2320px;width:120px;z-index:1;display:none}
+.wall::before{left:-761px;background:linear-gradient(to right,var(--black),rgba(13,12,11,0))}
+.wall::after{left:641px;background:linear-gradient(to left,var(--black),rgba(13,12,11,0))}
+@media (min-width:1500px){.wall::before,.wall::after{display:block}}
+
+/* ---------- Døra: veggen på avstand ---------- */
+
+html[data-screen="door"] body,html[data-walking] body{height:100vh;height:100dvh;overflow:hidden}
+html[data-screen="door"] .stage,html[data-walking] .stage{height:100vh;height:100dvh;min-height:0}
+html[data-screen="door"] .walk{transform:translateY(var(--door-y)) scale(var(--door-s))}
+/* Et lavt vindu (en telefon på tvers, under 480 px): arket henger så lite at det står helt over knappen.
+   Veggen beholder sin størrelse. Stage.tsx setter --door-k. */
+html[data-screen="door"] .poster{transform:scale(var(--door-k,1));transform-origin:50% 0}
+/* Plakaten i et lavt vindu: logoen fyller ikke mer enn 40 % av arkets bredde, så det røde navnet er på første skjerm. */
+@media (max-height:499px) and (orientation:landscape){
+  html[data-screen="poster"]:not([data-walking]) .poster-top{padding-top:14px}
+  html[data-screen="poster"]:not([data-walking]) .poster-logo{width:40%;margin:0 auto}
+}
+
+/* Knappen og linja står nederst på sidens svart. Veggen tones ut over dem. */
+.door-fade{
+  position:fixed;z-index:4;left:0;right:0;bottom:0;
+  height:calc(var(--foot-h,146px) + var(--fade-h,127px));
+  background:linear-gradient(to bottom,rgba(13,12,11,0),rgba(13,12,11,.8) calc(var(--fade-h,127px) * .62),var(--black) var(--fade-h,127px));
+  pointer-events:none;
+}
+.door-foot{
+  position:fixed;z-index:5;left:0;right:0;bottom:0;
+  max-width:30rem;margin:0 auto;padding:0 var(--edge) 28px;
+}
+.door-fade,.door-foot{transition:opacity .18s linear}
+/* Mens siden finner ut hvem det er: knappen og linja er borte, veggen og det teipede arket står, uten ord. */
+.door-fade[data-away],.door-foot[data-away]{opacity:0}
+.button{
+  display:flex;align-items:center;justify-content:center;
+  width:100%;min-height:58px;padding:0 20px;border:0;border-radius:0;
+  background:var(--paper);color:var(--black);
+  font-family:var(--font-display);font-weight:400;font-size:22px;line-height:1;letter-spacing:.05em;
+  cursor:pointer;
+}
+.button:active{opacity:.75}
+.notice{margin:0 0 8px;max-width:13.5em;font-family:var(--font-body);font-weight:700;font-size:17px;line-height:1.35}
+.notice:empty{position:absolute;margin:0}
+.door-line{margin:14px 0 0;max-width:12em;font-family:var(--font-body);font-weight:500;font-size:17px;line-height:1.35;color:var(--muted)}
+:where(.button,.close,.remove,.option input,.field textarea,.proof-files video):focus-visible{outline:3px solid #FFFFFF;outline-offset:3px}
+
+/* ---------- En ny måned: teipen tas av ---------- */
+/* Bitene lages i src/stage/tape.ts og ligger over det røde navnet.
+   Hver bit dras av fra venstre: vinduet (i) flytter seg mot høyre og teipen (b) like langt tilbake, så det
+   som er igjen av biten, ligger stille. Bare transform beveger seg. */
+.row--now .row-inner{position:relative}
+.tape-off{position:absolute;left:-7px;right:-7px;z-index:3;display:block;pointer-events:none}
+.tape-off .pull{
+  position:relative;display:block;height:var(--tape);
+  margin:-3px var(--pb,0px) 0 var(--pa,0px);
+  /* Bitene ligger 3 px over hverandre. Med månedens egen helling åpner det seg en glipe ytterst mellom to
+     biter som heller hver sin vei, og det røde navnet lyser gjennom. Her heller de derfor under halvparten. */
+  transform:rotate(calc(var(--pr,0deg) * .4));
+}
+.tape-off .pull:first-child{margin-top:0}
+/* vinduets venstre kant er skrå, så enden som er igjen mens biten dras av, er revet og ikke klippet */
+.tape-off .pull i{position:absolute;inset:-3px 0;overflow:hidden;clip-path:polygon(5px 0,100% 0,100% 100%,0 100%);will-change:transform}
+.tape-off .pull:nth-child(even) i{clip-path:polygon(0 0,100% 0,100% 100%,4px 100%)}
+.tape-off .pull b{position:absolute;inset:3px 0;will-change:transform}
+/* Teipen er den samme som på de andre navnene (samme bilde av rullen), men her ligger den over
+   rødt trykk. Under den ligger derfor et tett, svart lag, så prikkene i teipen er svarte og ikke røde. */
+.tape-off .pull b::before{content:"";position:absolute;inset:1px 3px;background:var(--black)}
+.tape-off .pull b::after{
+  content:"";position:absolute;inset:0;
+  background:url(../assets/print/tape.png) calc(var(--pt,0px) * -1) 0 / auto 100% repeat-x;
+  clip-path:polygon(0 0,calc(100% - 2px) 0,100% 55%,calc(100% - 1px) 100%,3px 100%,1px 40%);
+}
+.tape-off .pull:nth-child(even) b::after{clip-path:polygon(2px 0,100% 0,calc(100% - 3px) 60%,calc(100% - 2px) 100%,0 100%,1px 50%)}
+
+/* ---------- Bredder ---------- */
+@media (max-width:374px){
+  :root{--edge:16px}
+}
+/* Der veggen har plass rundt arket: mer vegg over og under. */
+@media (min-width:641px){
+  :root{--top:40px;--under:120px}
+}

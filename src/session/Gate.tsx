@@ -1,61 +1,100 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useMatch, useNavigate } from "react-router-dom";
 import { monthFromSearch, withoutMonth } from "../lib/ticket";
-import Checking from "../screens/Checking";
 import Door from "../screens/Door";
 import FirstVisit from "../screens/FirstVisit";
 import NoContact from "../screens/NoContact";
 import NotOnList from "../screens/NotOnList";
+import ProofDesk from "../screens/ProofDesk";
+import { arrivedBefore } from "../stage/seen";
+import Stage, { type Phase } from "../stage/Stage";
+import { useTour } from "../tour/context";
 import { TourProvider } from "../tour/TourProvider";
-import type { Role } from "../types";
+import { useSession } from "./context";
 import { isInAppBrowser } from "./google";
 import { introSeen, markIntroSeen } from "./intro";
-import { useSession } from "./context";
 
-/** Døra foran hele siden. Ingenting bak den vises før gjesten står på lista. */
+/** Døra foran hele siden. Ingenting bak den vises før gjesten står på lista.
+    Veggen og plakaten står der hele tiden. Det som skifter, er hvor langt unna han står, og hva
+    som ligger foran. */
 export default function Gate({ children }: { children: ReactNode }) {
-  const { session, interrupted, signIn, retry } = useSession();
-  const [inApp] = useState(() => isInAppBrowser(window.navigator.userAgent));
-
-  switch (session.status) {
-    case "checking":
-      return <Checking />;
-    case "signed-out":
-      return <Door inApp={inApp} interrupted={interrupted} onSignIn={signIn} />;
-    case "not-on-list":
-      return <NotOnList interrupted={interrupted} onSignIn={signIn} />;
-    case "no-contact":
-      return <NoContact onRetry={retry} />;
-    case "guest":
-      return <Guest role={session.role}>{children}</Guest>;
-  }
+  const { session } = useSession();
+  return (
+    <TourProvider role={session.status === "guest" ? session.role : null}>
+      <Front>{children}</Front>
+    </TourProvider>
+  );
 }
 
-/** Inne. Papasan får «slik virker det» først, én gang. Den er skrevet til ham, så de andre
-    får den ikke av seg selv; de finner den bak passet. Kom gjesten fra en månedslenke
-    (?m=3 foran #-tegnet), åpnes den billetten etterpå, og lenken tas ut av adressen. */
-function Guest({ role, children }: { role: Role; children: ReactNode }) {
-  const [introDone, setIntroDone] = useState(() => role !== "papasan" || introSeen());
-  const linked = useRef(monthFromSearch(window.location.search));
+/** Rekkefølgen første gang: knappen, Googles vindu, sjekken, «slik virker det», og så gangen bort
+    til plakaten. Månedene hentes mens han leser. Den som har vært her før, begynner foran plakaten. */
+function Front({ children }: { children: ReactNode }) {
+  const { session, interrupted, signIn, retry } = useSession();
+  const { tour, months, role, reload } = useTour();
+  const [inApp] = useState(() => isInAppBrowser(window.navigator.userAgent));
+
+  /* Papasan får «slik virker det» først, én gang. Den er skrevet til ham, så de andre får den
+     ikke av seg selv; de finner den bak passet. */
+  const [introDone, setIntroDone] = useState(introSeen);
+  const intro = role === "papasan" && !introDone;
+  /* Lappen ligger over plakaten. Først da kommer navnene på arket, så han aldri ser det skifte. */
+  const [laid, setLaid] = useState(false);
+  if (laid && !intro) setLaid(false);
+
+  const lost = session.status === "no-contact" || (role != null && !intro && tour.status === "no-contact");
+  const door = lost || session.status === "signed-out" || session.status === "not-on-list";
+  const [phase, setPhase] = useState<Phase>(() => (arrivedBefore() ? "near" : "far"));
+  if (door && phase !== "far") setPhase("far");
+
+  const rows = !lost && (!intro || laid) ? months : null;
+  const inside = rows != null && !intro && phase === "near";
+
+  const open = [useMatch("/m/:n"), useMatch("/backstage")].some((match) => match != null);
+
+  /* Kom gjesten fra en månedslenke (?m=3 foran #-tegnet), åpnes den billetten når han er framme,
+     og lenken tas ut av adressen. Til den er åpen, regnes plakaten som dekket, så teipen på en ny
+     måned venter til han kan se den. */
+  const [linked, setLinked] = useState(() => monthFromSearch(window.location.search));
+  if (linked != null && inside && open) setLinked(null);
   const navigate = useNavigate();
-
   useEffect(() => {
-    const n = linked.current;
-    if (!introDone || n == null) return;
-    linked.current = null;
+    if (!inside || linked == null) return;
     window.history.replaceState(window.history.state, "", withoutMonth(window.location.href));
-    navigate(`/m/${n}`, { replace: true });
-  }, [introDone, navigate]);
+    navigate(`/m/${linked}`, { replace: true });
+  }, [inside, linked, navigate]);
 
-  if (!introDone) {
-    return (
-      <FirstVisit
-        onContinue={() => {
-          markIntroSeen();
-          setIntroDone(true);
-        }}
+  const onLaid = useCallback(() => setLaid(true), []);
+
+  return (
+    <>
+      <Stage
+        phase={phase}
+        onPhase={setPhase}
+        months={rows}
+        go={rows != null && !intro}
+        covered={intro || (inside && (open || linked != null))}
       />
-    );
-  }
-  return <TourProvider role={role}>{children}</TourProvider>;
+      {lost ? (
+        <NoContact onRetry={session.status === "no-contact" ? retry : reload} />
+      ) : session.status === "not-on-list" ? (
+        <NotOnList interrupted={interrupted} onSignIn={signIn} />
+      ) : (
+        phase === "far" && (
+          <Door inApp={inApp} interrupted={interrupted} away={session.status !== "signed-out"} onSignIn={signIn} />
+        )
+      )}
+      {intro && (
+        <FirstVisit
+          onLaid={onLaid}
+          onContinue={() => {
+            markIntroSeen();
+            setIntroDone(true);
+          }}
+        />
+      )}
+      {/* Skranken ligger over sidene: der er bevisskjemaene og leveringen, så de ikke blir borte når
+          en billett lukkes eller han går tilbake midt i en opplasting. */}
+      {role != null && <ProofDesk key={role}>{inside && children}</ProofDesk>}
+    </>
+  );
 }

@@ -112,9 +112,10 @@ service cloud.firestore {
         && request.resource.data.shared == true;
     }
 
-    // Selve beviset: teksten og lista over filer. Papasan leser sitt eget. De andre tre
-    // leser det bare når det er delt. Ingen får lese hele samlingen i ett: da måtte regelen
-    // slått opp ett bevis for hvert dokument.
+    // Selve beviset: teksten, lista over filer og det lille bildet til plakaten (thumb).
+    // Papasan leser sitt eget. De andre tre leser det bare når det er delt. Ingen får lese
+    // hele samlingen i ett: da måtte regelen slått opp ett bevis for hvert dokument.
+    // Det lille bildet ligger her og ikke i proofs, så det er akkurat like synlig som beviset.
     match /proofContents/{month} {
       // Oppslag: 2 for Papasan, 3 for de andre (gjestelista 2, beviset 1).
       allow get: if isGuest()
@@ -122,17 +123,24 @@ service cloud.firestore {
 
       // Skrives bare i samme omgang som den første leveringen: beviset finnes ikke før, og
       // finnes etter. Regelen for proofs har da allerede sjekket måneden og at den har åpnet.
+      // thumb er tom, eller en data-URL med JPEG i base64 på høyst 30 000 tegn, og ingenting
+      // annet: ikke en adresse, og ikke noe annet enn et bilde. Mønsteret er det samme som i
+      // src/lib/thumb.ts. Det gir ingen oppslag.
       // Oppslag: 4 (gjestelista 2, beviset før 1, beviset etter 1).
       // Sammen med proofs er det 8 i én omgang, der grensen er 20.
       allow create: if hasRole('papasan')
         && !exists(proofPath(month))
         && existsAfter(proofPath(month))
-        && hasExactly(['text', 'files'])
+        && hasExactly(['text', 'files', 'thumb'])
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 2000
         && request.resource.data.files is list
         && request.resource.data.files.size() >= 1
-        && request.resource.data.files.size() <= 20;
+        && request.resource.data.files.size() <= 20
+        && request.resource.data.thumb is string
+        && request.resource.data.thumb.size() <= 30000
+        && (request.resource.data.thumb == ''
+          || request.resource.data.thumb.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$'));
     }
 
     // Hermans stempel og kommentar. Alle fire får lese dem. Det finnes bare stempel på delte

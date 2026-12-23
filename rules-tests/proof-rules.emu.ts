@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, type RulesTestEnvironment, type TokenOptions } from "@firebase/rules-unit-testing";
 import firebase from "firebase/compat/app";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { THUMB_MAX, THUMB_PATTERN, isThumb } from "../src/lib/thumb";
 import { STAMPS } from "../src/types";
 import {
   AUDIENCE,
@@ -14,6 +15,7 @@ import {
   OTHERS,
   PAPASAN,
   STRANGER,
+  THUMB,
   UNKNOWN_ROLE,
   YEAR,
   connect,
@@ -29,8 +31,8 @@ import {
 type Db = firebase.firestore.Firestore;
 type Fields = Record<string, unknown>;
 
-/* Regelfila som tekst, for det ene som ikke lar seg prøve med forsøk: at lista over stempler
-   ikke har fått et ekstra. */
+/* Regelfila som tekst, for det som ikke lar seg prøve med forsøk: at lista over stempler ikke
+   har fått et ekstra, og at mønsteret for det lille bildet er det samme som siden bruker. */
 const RULES = readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
 
 const SERVER = { source: "server" } as const;
@@ -47,7 +49,7 @@ let env: RulesTestEnvironment;
    11 har et bevis, men ikke noe innhold.
    13, 1, 00 og januar er åpnede måneder med navn som ikke er en måned. */
 const FILES = [{ path: "proof/01/a", type: "image/png", size: 1 }];
-const CONTENT: Fields = { text: "Tekst", files: FILES };
+const CONTENT: Fields = { text: "Tekst", files: FILES, thumb: THUMB };
 const opened = (title: string): Fields => ({ title, text: "Tekst", opensAt: fromNow(-HOUR) });
 
 beforeAll(async () => {
@@ -76,11 +78,12 @@ beforeEach(async () => {
     "proofs/04": { deliveredAt: fromNow(-MINUTE), shared: true },
     "proofs/10": { deliveredAt: fromNow(-MINUTE), shared: "true" },
     "proofs/11": { deliveredAt: fromNow(-MINUTE), shared: false },
-    "proofContents/02": { text: "Tekst februar", files: [{ path: "proof/02/a", type: "image/png", size: 1 }] },
-    "proofContents/03": { text: "Tekst mars", files: [{ path: "proof/03/a", type: "video/mp4", size: 2 }] },
-    "proofContents/04": { text: "Tekst april", files: [{ path: "proof/04/a", type: "image/png", size: 1 }] },
-    "proofContents/09": { text: "Tekst september", files: [{ path: "proof/09/a", type: "image/png", size: 1 }] },
-    "proofContents/10": { text: "Tekst oktober", files: [{ path: "proof/10/a", type: "image/png", size: 1 }] },
+    /* Mars er en video, og har ikke noe lite bilde. */
+    "proofContents/02": { text: "Tekst februar", files: [{ path: "proof/02/a", type: "image/png", size: 1 }], thumb: THUMB },
+    "proofContents/03": { text: "Tekst mars", files: [{ path: "proof/03/a", type: "video/mp4", size: 2 }], thumb: "" },
+    "proofContents/04": { text: "Tekst april", files: [{ path: "proof/04/a", type: "image/png", size: 1 }], thumb: THUMB },
+    "proofContents/09": { text: "Tekst september", files: [{ path: "proof/09/a", type: "image/png", size: 1 }], thumb: THUMB },
+    "proofContents/10": { text: "Tekst oktober", files: [{ path: "proof/10/a", type: "image/png", size: 1 }], thumb: THUMB },
     "reactions/03": { stamp: "godkjent", comment: "Tekst", stampedAt: fromNow(-MINUTE) },
   });
 });
@@ -155,6 +158,13 @@ function text(length: number): string {
 
 function files(count: number): Fields[] {
   return Array.from({ length: count }, (_, i) => ({ path: `proof/01/${i}`, type: "image/png", size: 1 }));
+}
+
+const JPEG_START = "data:image/jpeg;base64,/9j/";
+
+/** Et lite bilde med riktig form, akkurat så mange tegn langt. */
+function thumb(length: number): string {
+  return JPEG_START + "A".repeat(length - JPEG_START.length);
 }
 
 describe("Papasan leverer et bevis", () => {
@@ -273,39 +283,48 @@ describe("Papasan leverer et bevis", () => {
 
 describe("Innholdet i beviset når det skrives", () => {
   it("teksten kan være tom, og kan være 2000 tegn", async () => {
-    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { text: "", files: FILES } }));
+    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, text: "" } }));
     await undo("01");
-    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { text: text(2000), files: FILES } }));
+    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, text: text(2000) } }));
   });
 
   it("teksten kan ikke være 2001 tegn, og ikke noe annet enn tekst", async () => {
     const db = google(PAPASAN);
-    await assertFails(deliver(db, "01", { content: { text: text(2001), files: FILES } }));
+    await assertFails(deliver(db, "01", { content: { ...CONTENT, text: text(2001) } }));
     for (const bad of [7, null, ["Tekst"], { a: "Tekst" }]) {
-      await assertFails(deliver(db, "01", { content: { text: bad, files: FILES } }));
+      await assertFails(deliver(db, "01", { content: { ...CONTENT, text: bad } }));
     }
   });
 
   it("det kan være én fil, og det kan være tjue", async () => {
-    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { text: "Tekst", files: files(1) } }));
+    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, files: files(1) } }));
     await undo("01");
-    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { text: "Tekst", files: files(20) } }));
+    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, files: files(20) } }));
   });
 
   it("det kan ikke være ingen filer, ikke tjueen, og ikke noe annet enn en liste", async () => {
     const db = google(PAPASAN);
-    await assertFails(deliver(db, "01", { content: { text: "Tekst", files: [] } }));
-    await assertFails(deliver(db, "01", { content: { text: "Tekst", files: files(21) } }));
+    await assertFails(deliver(db, "01", { content: { ...CONTENT, files: [] } }));
+    await assertFails(deliver(db, "01", { content: { ...CONTENT, files: files(21) } }));
     for (const bad of ["proof/01/a", { 0: FILES[0] }, 1, null]) {
-      await assertFails(deliver(db, "01", { content: { text: "Tekst", files: bad } }));
+      await assertFails(deliver(db, "01", { content: { ...CONTENT, files: bad } }));
     }
   });
 
   it("får ikke ha andre felt, og ikke mangle noen", async () => {
     const db = google(PAPASAN);
-    await assertFails(deliver(db, "01", { content: { text: "Tekst", files: FILES, shared: true } }));
-    await assertFails(deliver(db, "01", { content: { text: "Tekst" } }));
-    await assertFails(deliver(db, "01", { content: { files: FILES } }));
+    /* Et fjerde felt, og så hvert av de tre borte, ett om gangen. */
+    await assertFails(deliver(db, "01", { content: { text: "Tekst", files: FILES, thumb: THUMB, shared: true } }));
+    await assertFails(deliver(db, "01", { content: { text: "Tekst", thumb: THUMB } }));
+    await assertFails(deliver(db, "01", { content: { files: FILES, thumb: THUMB } }));
+    await assertFails(deliver(db, "01", { content: { text: "Tekst", files: FILES } }));
+    for (const extra of ["shared", "thumbs", "url", "deliveredAt"]) {
+      await assertFails(deliver(db, "01", { content: { ...CONTENT, [extra]: THUMB } })).catch(() => expect.fail(extra));
+    }
+    expect(await stored("proofContents/01")).toBeUndefined();
+    expect(await stored("proofs/01")).toBeUndefined();
+    /* Akkurat de tre går. */
+    await assertSucceeds(deliver(db, "01", { content: { text: "Tekst", files: FILES, thumb: THUMB } }));
   });
 
   it("kan ikke skrives alene, uten leveringen i samme omgang", async () => {
@@ -368,6 +387,194 @@ describe("Innholdet i beviset når det skrives", () => {
     await assertFails(batch.commit());
     expect(await stored("proofContents/09")).toMatchObject({ text: "Tekst september" });
     expect(await stored("proofs/09")).toBeUndefined();
+  });
+});
+
+describe("Det lille bildet i beviset når det skrives", () => {
+  /* Alt som ikke skal slippe inn som lite bilde. Havnet noe av dette i databasen, ville det
+     blitt satt rett inn i en <img> hos de andre tre. */
+  const rest = "A".repeat(100);
+  const refused: [string, unknown][] = [
+    ["HTML i base64", `data:text/html;base64,${rest}`],
+    ["HTML som tekst", "data:text/html,<script>alert(1)</script>"],
+    ["SVG i base64", `data:image/svg+xml;base64,${rest}`],
+    ["SVG som tekst", 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'],
+    ["PNG", `data:image/png;base64,iVBORw0KGgo${rest}`],
+    ["GIF", `data:image/gif;base64,R0lGODlh${rest}`],
+    ["WebP", `data:image/webp;base64,UklGR${rest}`],
+    ["image/jpg", `data:image/jpg;base64,/9j/${rest}`],
+    ["ukjent innhold", `data:application/octet-stream;base64,/9j/${rest}`],
+    ["javascript", "javascript:alert(1)"],
+    ["javascript med en JPEG-URL bak", `javascript:alert(1)//${JPEG_START}${rest}`],
+    ["en https-adresse", "https://example.com/bilde.jpg"],
+    ["en adresse uten protokoll", "//example.com/bilde.jpg"],
+    ["en blob-adresse", "blob:https://example.com/0a1b2c"],
+    ["en sti i Storage", "proof/01/a"],
+    ["bare base64", `/9j/${rest}`],
+    ["mellomrom foran", ` ${JPEG_START}${rest}`],
+    ["mellomrom bak", `${JPEG_START}${rest} `],
+    ["linjeskift bak", `${JPEG_START}${rest}\n`],
+    ["linjeskift foran", `\n${JPEG_START}${rest}`],
+    ["en adresse på neste linje", `${JPEG_START}${rest}\nhttps://example.com/`],
+    ["en JPEG-URL på andre linje", `https://example.com/\n${JPEG_START}${rest}`],
+    ["et anførselstegn og et attributt", `${JPEG_START}${rest}" onerror="alert(1)`],
+    ["noe etter #", `${JPEG_START}${rest}#x`],
+    ["mellomrom i base64", `${JPEG_START}AAAA AAAA`],
+    ["base64 for adresser", `${JPEG_START}AAAA-AAAA_`],
+    ["prosenttegn", `${JPEG_START}AAAA%2F`],
+    ["tre likhetstegn", `${JPEG_START}${rest}===`],
+    ["likhetstegn midt i", `${JPEG_START}==AAAA`],
+    ["ingenting etter begynnelsen", JPEG_START],
+    ["bare likhetstegn etter begynnelsen", `${JPEG_START}=`],
+    ["store bokstaver", `DATA:IMAGE/JPEG;BASE64,/9j/${rest}`],
+    ["et tegnsett", `data:image/jpeg;charset=utf-8;base64,/9j/${rest}`],
+    ["ikke base64", `data:image/jpeg,/9j/${rest}`],
+    ["begynner ikke som en JPEG-fil", `data:image/jpeg;base64,${rest}`],
+    ["en PNG som kaller seg JPEG", `data:image/jpeg;base64,iVBORw0KGgo${rest}`],
+    ["bokstaver utenfor ASCII", `${JPEG_START}${rest}æøå`],
+    ["30 001 tegn", thumb(30_001)],
+    ["100 000 tegn", thumb(100_000)],
+    ["et tall", 7],
+    ["null", null],
+    ["sann", true],
+    ["en liste", [THUMB]],
+    ["et kart", { url: THUMB }],
+    ["et tidspunkt", new Date()],
+  ];
+
+  /* Og det som skal slippe inn. */
+  const accepted: [string, string][] = [
+    ["tomt: beviset har ikke noe bilde", ""],
+    ["begynnelsen av en JPEG-fil", THUMB],
+    ["uten likhetstegn", `${JPEG_START}${rest}`],
+    ["ett likhetstegn", `${JPEG_START}${rest}A=`],
+    ["to likhetstegn", `${JPEG_START}${rest}==`],
+    ["pluss og skråstrek", `${JPEG_START}+/+/${rest}`],
+    ["ett tegn etter begynnelsen", `${JPEG_START}A`],
+    ["30 000 tegn", thumb(30_000)],
+  ];
+
+  it("tar et bilde som er en data-URL med JPEG i base64, og tar det tomme", async () => {
+    for (const [what, value] of accepted) {
+      await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, thumb: value } })).catch(() =>
+        expect.fail(what),
+      );
+      expect((await stored("proofContents/01"))?.thumb, what).toBe(value);
+      await undo("01");
+    }
+  });
+
+  it("nekter alt annet, og da leveres ingenting", async () => {
+    const db = google(PAPASAN);
+    for (const [what, value] of refused) {
+      await assertFails(deliver(db, "01", { content: { ...CONTENT, thumb: value } })).catch(() => expect.fail(what));
+    }
+    expect(await stored("proofContents/01")).toBeUndefined();
+    expect(await stored("proofs/01")).toBeUndefined();
+    /* Det var bildet som sto i veien: med et bilde som går, går leveringen. */
+    await assertSucceeds(deliver(db, "01"));
+  });
+
+  it("må være der: et bevis uten feltet thumb nektes", async () => {
+    await assertFails(deliver(google(PAPASAN), "01", { content: { text: "Tekst", files: FILES } }));
+    expect(await stored("proofs/01")).toBeUndefined();
+  });
+
+  it("grensen er skarp: 30 000 tegn er ja, 30 001 er nei", async () => {
+    expect(THUMB_MAX).toBe(30_000);
+    await assertFails(deliver(google(PAPASAN), "01", { content: { ...CONTENT, thumb: thumb(THUMB_MAX + 1) } }));
+    await assertSucceeds(deliver(google(PAPASAN), "01", { content: { ...CONTENT, thumb: thumb(THUMB_MAX) } }));
+    expect((await stored("proofContents/01"))?.thumb).toHaveLength(30_000);
+  });
+
+  it("siden og reglene er enige: det siden kaller et lite bilde, tar reglene, og ingenting annet enn det og det tomme", () => {
+    /* deliver i src/data/proof.ts skriver bare det isThumb slipper gjennom, og ellers det
+       tomme. Var siden strengere enn reglene, gjorde det ingenting. Var den slakkere, ville
+       serveren nektet hele beviset. */
+    for (const [what, value] of accepted) expect(isThumb(value), what).toBe(value !== "");
+    for (const [what, value] of refused) expect(isThumb(value), what).toBe(false);
+  });
+
+  it("regelen har akkurat mønsteret og grensen siden har", () => {
+    /* Forsøkene over kan ikke finne alt et slakkere mønster ville sluppet gjennom. */
+    const pattern = /request\.resource\.data\.thumb\.matches\('([^']*)'\)/.exec(RULES);
+    expect(pattern?.[1]).toBe(THUMB_PATTERN);
+    const limit = /request\.resource\.data\.thumb\.size\(\) <= (\d+)/.exec(RULES);
+    expect(Number(limit?.[1])).toBe(THUMB_MAX);
+    expect(RULES).toContain("request.resource.data.thumb is string");
+    expect(RULES).toContain("hasExactly(['text', 'files', 'thumb'])");
+    /* Feltet nevnes bare i regelen for å skrive innholdet: ingen regel for lesing ser på det. */
+    const mentions = RULES.split("\n").filter((line) => !line.trim().startsWith("//") && line.includes("thumb"));
+    expect(mentions).toHaveLength(5);
+  });
+
+  it("ingen andre får levere, heller ikke med et bilde som går", async () => {
+    for (const email of [HERMAN, ...AUDIENCE, STRANGER, UNKNOWN_ROLE]) {
+      for (const value of ["", THUMB]) {
+        await assertFails(deliver(google(email), "01", { content: { ...CONTENT, thumb: value } })).catch(() =>
+          expect.fail(email),
+        );
+      }
+    }
+    expect(await stored("proofContents/01")).toBeUndefined();
+  });
+
+  it("kan ikke legges til, byttes eller tas bort etterpå, av noen", async () => {
+    for (const month of ["02", "03"]) {
+      for (const email of [PAPASAN, HERMAN, MOR, MINSTEMANN]) {
+        const content = google(email).doc(`proofContents/${month}`);
+        const who = `${email} ${month}`;
+        await assertFails(content.update({ thumb: thumb(200) })).catch(() => expect.fail(who));
+        await assertFails(content.update({ thumb: "" })).catch(() => expect.fail(who));
+        await assertFails(content.update({ thumb: firebase.firestore.FieldValue.delete() })).catch(() => expect.fail(who));
+      }
+    }
+    expect(await stored("proofContents/02")).toMatchObject({ text: "Tekst februar", thumb: THUMB });
+    expect(await stored("proofContents/03")).toMatchObject({ text: "Tekst mars", thumb: "" });
+  });
+});
+
+describe("Hvem som får lese det lille bildet", () => {
+  /* Bildet ligger i samme dokument som resten av innholdet, så det følger beviset: den som
+     ikke får lese beviset, får heller ikke bildet. */
+  it("Papasan får det med sitt eget bevis, delt eller ikke", async () => {
+    const unshared = await assertSucceeds(google(PAPASAN).doc("proofContents/02").get(SERVER));
+    expect(unshared.data()?.thumb).toBe(THUMB);
+    const shared = await assertSucceeds(google(PAPASAN).doc("proofContents/04").get(SERVER));
+    expect(shared.data()?.thumb).toBe(THUMB);
+  });
+
+  it("Herman, mor og minstemann får det når beviset er delt, og ikke før", async () => {
+    for (const email of OTHERS) {
+      await assertFails(google(email).doc("proofContents/02").get(SERVER)).catch(() => expect.fail(email));
+      const shared = await assertSucceeds(google(email).doc("proofContents/04").get(SERVER));
+      expect(shared.data()?.thumb, email).toBe(THUMB);
+    }
+    await assertSucceeds(google(PAPASAN).doc("proofs/02").update({ shared: true }));
+    for (const email of OTHERS) {
+      const now = await assertSucceeds(google(email).doc("proofContents/02").get(SERVER));
+      expect(now.data()?.thumb, email).toBe(THUMB);
+    }
+  });
+
+  it("det står ikke i proofs, som alle fire får lese", async () => {
+    await assertSucceeds(deliver(google(PAPASAN), "01"));
+    for (const email of [PAPASAN, ...OTHERS]) {
+      const proof = await assertSucceeds(google(email).doc("proofs/01").get(SERVER));
+      expect(Object.keys(proof.data() ?? {}).sort(), email).toEqual(["deliveredAt", "shared"]);
+      const all = await assertSucceeds(google(email).collection("proofs").get(SERVER));
+      for (const one of all.docs) expect(JSON.stringify(one.data()), email).not.toContain("data:image");
+    }
+    /* Og Papasan får ikke legge det der. */
+    await undo("01");
+    const withThumb = { deliveredAt: serverTime(), shared: false, thumb: THUMB };
+    await assertFails(deliver(google(PAPASAN), "01", { proof: withThumb }));
+  });
+
+  it("ingen utenfor får det, selv når beviset er delt", async () => {
+    for (const [who, db] of outsiders()) {
+      await assertFails(db.doc("proofContents/04").get(SERVER)).catch(() => expect.fail(who));
+    }
   });
 });
 

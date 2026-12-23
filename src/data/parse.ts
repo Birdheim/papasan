@@ -1,4 +1,5 @@
 import { Timestamp } from "firebase/firestore/lite";
+import { isThumb } from "../lib/thumb";
 import { two } from "../lib/tour";
 import { STAMPS, type Challenge, type ProofContent, type ProofFile, type ProofStatus, type Reaction } from "../types";
 
@@ -38,11 +39,13 @@ function fileFrom(entry: unknown): ProofFile | null {
 }
 
 /** proofContents/{01..12}. Uten både tekst og en liste med filer er det ikke noe bevis å vise.
-    Teksten kan være tom: den er valgfri. */
+    Teksten kan være tom: den er valgfri.
+    Det lille bildet (thumb) tas bare med når det er akkurat det siden selv lager: en kort
+    data-URL med JPEG. Alt annet blir null, og beviset er like gyldig uten. */
 export function proofContentFrom(data: Fields): ProofContent | null {
   if (!data || typeof data.text !== "string" || !Array.isArray(data.files)) return null;
   const files = data.files.map(fileFrom).filter((file) => file !== null);
-  return { text: data.text, files };
+  return { text: data.text, files, thumb: isThumb(data.thumb) ? data.thumb : null };
 }
 
 /** reactions/{01..12}. Uten et stempel siden kjenner og tidspunktet det ble satt, er det ikke

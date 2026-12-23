@@ -1,14 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { fileUrl, loadProofContent } from "../data/proof";
+import { fileUrl } from "../data/proof";
+import type { ProofCache } from "../lib/proof-cache";
 import { numbered } from "../lib/proof-files";
+import { useTour } from "../tour/context";
 import NoContactLine from "./NoContactLine";
 import ProofShown, { type Shown } from "./ProofShown";
 
 /** Svaret på ett forsøk på å hente beviset. shown er null når vi ikke får lese det. */
 type Answer = { attempt: number; ok: true; shown: Shown | null } | { attempt: number; ok: false };
 
-async function load(n: number): Promise<Shown | null> {
-  const content = await loadProofContent(n);
+/* Innholdet hentes gjennom lageret radene også bruker (src/lib/proof-cache.ts). Har plakaten
+   alt lest beviset for å få det lille bildet, leses det ikke en gang til. */
+async function load(n: number, deliveredAt: Date, contents: ProofCache): Promise<Shown | null> {
+  const content = await contents.get(n, deliveredAt);
   if (content == null) return null;
   const media = numbered(content.files);
   const urls = await Promise.all(media.map(({ file }) => fileUrl(file.path)));
@@ -19,8 +23,13 @@ async function load(n: number): Promise<Shown | null> {
 }
 
 /** Selve beviset: bildene og videoene, og så teksten. Hentes når billetten åpnes, ikke sammen
-    med plakaten. Mens det hentes, står det ingenting her. */
-export default function ProofView({ n }: { n: number }) {
+    med plakaten. Mens det hentes, står det ingenting her. deliveredAt er når beviset ble
+    levert (fra turnéen), og sier hvilken levering som skal vises. */
+export default function ProofView({ n, deliveredAt }: { n: number; deliveredAt: Date }) {
+  const { contents } = useTour();
+  /* Leveringen som tall. Hver gang turnéen er hentet på nytt, er datoen en ny, men tallet er
+     det samme så lenge det er samme levering, og da hentes ikke beviset en gang til. */
+  const delivery = deliveredAt.getTime();
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const alertId = useId();
@@ -28,7 +37,7 @@ export default function ProofView({ n }: { n: number }) {
 
   useEffect(() => {
     let wanted = true;
-    load(n).then(
+    load(n, new Date(delivery), contents).then(
       (shown) => {
         if (wanted) setAnswer({ attempt, ok: true, shown });
       },
@@ -39,7 +48,7 @@ export default function ProofView({ n }: { n: number }) {
     return () => {
       wanted = false;
     };
-  }, [n, attempt]);
+  }, [n, delivery, attempt, contents]);
 
   /* Bare svaret på det siste forsøket teller. Før det har kommet, hentes beviset ennå. */
   const current = answer?.attempt === attempt ? answer : null;

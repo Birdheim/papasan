@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { deliver, fileUrl, loadProofContent, shareProof, stampProof } from "../src/data/proof";
 import { loadTour } from "../src/data/tour";
 import { auth } from "../src/firebase";
+import { THUMB_MAX, isThumb } from "../src/lib/thumb";
 import type { Role } from "../src/types";
 import { HERMAN, MINSTEMANN, MOR, PAPASAN, clearAccounts, connect, mustBeEmulated, storedUnder } from "./emulator";
 
@@ -16,6 +17,26 @@ import { HERMAN, MINSTEMANN, MOR, PAPASAN, clearAccounts, connect, mustBeEmulate
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const IN_MAY = new Date("2027-05-20T12:00:00Z");
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+/* En JPEG-fil begynner med disse tre bytene og slutter med disse to. */
+const JPEG_START = [0xff, 0xd8, 0xff];
+const JPEG_END = [0xff, 0xd9];
+
+/** Bytene i en data-URL i base64. */
+function decoded(url: string): number[] {
+  return [...Buffer.from(url.slice(url.indexOf(",") + 1), "base64")];
+}
+
+/** Bredden og høyden i en JPEG-fil uten ekstra finesser, lest fra bildehodet (SOF0). */
+function jpegSize(bytes: number[]): { width: number; height: number } | null {
+  for (let at = 2; at + 9 < bytes.length; ) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1];
+    if (marker === 0xc0) return { height: bytes[at + 5] * 256 + bytes[at + 6], width: bytes[at + 7] * 256 + bytes[at + 8] };
+    if (marker === 0xda) return null;
+    at += 2 + bytes[at + 2] * 256 + bytes[at + 3];
+  }
+  return null;
+}
 
 let env: RulesTestEnvironment;
 
@@ -100,6 +121,50 @@ describe("kommandoen node scripts/seed-emulator.mjs", () => {
       }
     }
     await expect(loadProofContent(4)).resolves.toBeNull();
+  });
+
+  it("legger inn det lille bildet til raden, som et JPEG-bilde reglene og siden tar", async () => {
+    const run = await seed(["--open=1-4", "--played=1", "--shared=2", "--stamped=3"]);
+    expect(run.code).toBe(0);
+
+    await signIn("papasan", PAPASAN);
+    for (const n of [1, 2, 3]) {
+      /* Lest med sidens egen kode: den gir bare fra seg et bilde som har formen reglene krever. */
+      const thumb = (await loadProofContent(n))!.thumb;
+      expect(isThumb(thumb), String(n)).toBe(true);
+      expect(thumb!.length).toBeLessThan(THUMB_MAX / 10);
+      const bytes = decoded(thumb!);
+      expect(bytes.slice(0, 3), String(n)).toEqual(JPEG_START);
+      expect(bytes.slice(-2), String(n)).toEqual(JPEG_END);
+      /* Det første bildet i beviset er stående, 360 × 480. Forminsket til 160 på den lengste siden. */
+      expect(jpegSize(bytes), String(n)).toEqual({ width: 120, height: 160 });
+    }
+
+    /* Slik det ligger i databasen: feltet er der, ved siden av teksten og filene, og ikke flere. */
+    await env.withSecurityRulesDisabled(async (context) => {
+      const content = (await context.firestore().doc("proofContents/01").get()).data();
+      expect(Object.keys(content!).sort()).toEqual(["files", "text", "thumb"]);
+      const proof = (await context.firestore().doc("proofs/01").get()).data();
+      expect(Object.keys(proof!).sort()).toEqual(["deliveredAt", "shared"]);
+    });
+
+    /* De som ikke får lese beviset, får heller ikke bildet. */
+    await signIn("mor", MOR);
+    await expect(loadProofContent(1)).resolves.toBeNull();
+    expect(isThumb((await loadProofContent(2))!.thumb)).toBe(true);
+  });
+
+  it("det skriptet legger inn i proofContents, er det reglene lar Papasan levere", async () => {
+    /* Skriptet skriver forbi reglene. Her leveres det samme innholdet gjennom dem. */
+    await seed(["--open=1-2", "--played=1"]);
+    let seeded: Record<string, unknown> | undefined;
+    await env.withSecurityRulesDisabled(async (context) => {
+      seeded = (await context.firestore().doc("proofContents/01").get()).data();
+    });
+    await signIn("papasan", PAPASAN);
+    const made = seeded!.thumb as string;
+    await deliver(2, { files: [new File([new Uint8Array(100)], "x", { type: "image/png" })], text: "Tekst", shared: false }, () => {}, async () => made).done;
+    expect((await loadProofContent(2))!.thumb).toBe(made);
   });
 
   it("gir en tilstand der resten kan prøves fra siden: dele, stemple og levere", async () => {

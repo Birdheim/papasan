@@ -234,10 +234,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/* Tidene i src/data/proof.ts: så lenge kan en fil stå stille, og så lenge ventes det før en
-   fil som ikke fantes, prøves slettet igjen. */
+/* Tidene i src/data/proof.ts: så lenge kan en fil stå stille, så lenge ventes det før en fil
+   som ikke fantes, prøves slettet igjen, og så lenge venter en levering på det lille bildet. */
 const STILL_MS = 150_000;
 const TIDY_AGAIN_MS = [5_000, 30_000];
+const THUMB_WAIT_MS = 4_000;
 
 /** Siden, slik leveringen ser den: om den er framme, og hvem som vil vite når det endrer seg. */
 function page(state: "visible" | "hidden" = "visible") {
@@ -306,6 +307,8 @@ describe("deliver", () => {
             { path: fake.tasks[0].path, type: "image/png", size: 100 },
             { path: fake.tasks[1].path, type: "video/mp4", size: 200 },
           ],
+          /* Under Node er det ikke noe lerret å tegne på, så det lille bildet er tomt. */
+          thumb: "",
         },
       },
       { path: "proofs/01", fields: { deliveredAt: NOW, shared: true } },
@@ -617,6 +620,511 @@ describe("deliver", () => {
     expect(written).not.toContain(TEXT);
     expect(written).not.toContain("proof/");
     expect(written).not.toContain("melding");
+  });
+});
+
+describe("deliver: det lille bildet", () => {
+  /* Bildet lages av makeThumb (thumbOf i src/lib/thumb.ts). Her er den byttet ut, så testen
+     bestemmer hva den gir, og når. */
+  const THUMB = `data:image/jpeg;base64,/9j/${"A".repeat(400)}==`;
+
+  /** Det som ble skrevet i proofContents. */
+  const written = () => fake.commits[0][0].fields;
+
+  /** En lesing av bildet som blir hengende til testen slipper den. */
+  function slow() {
+    let release!: (thumb: string) => void;
+    let fail!: (error: unknown) => void;
+    const made = new Promise<string>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    const maker = vi.fn((_files: readonly File[]) => made);
+    return { maker, release, fail };
+  }
+
+  it("skriver bildet sammen med teksten og filene", async () => {
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: true }, () => {}, async () => THUMB);
+    await settle();
+    fake.tasks[0].finish();
+    await delivery.done;
+    expect(fake.commits).toHaveLength(1);
+    expect(fake.commits[0]).toEqual([
+      {
+        path: "proofContents/01",
+        fields: { text: TEXT, files: [{ path: fake.tasks[0].path, type: "image/png", size: 100 }], thumb: THUMB },
+      },
+      { path: "proofs/01", fields: { deliveredAt: NOW, shared: true } },
+    ]);
+  });
+
+  it("lager bildet én gang, av filene slik de ble levert", async () => {
+    const maker = vi.fn(async (_files: readonly File[]) => THUMB);
+    const files = [file(100, "video/mp4"), file(200, "image/jpeg"), file(300)];
+    const delivery = deliver(1, { files, text: TEXT, shared: false }, () => {}, maker);
+    await settle();
+    for (const _ of files) {
+      fake.tasks.at(-1)!.finish();
+      await settle();
+    }
+    await delivery.done;
+    expect(maker).toHaveBeenCalledTimes(1);
+    expect(maker.mock.calls[0][0]).toEqual(files);
+    expect(maker.mock.calls[0][0][1]).toBe(files[1]);
+  });
+
+  it("lager bildet mens filene lastes opp, ikke etterpå", async () => {
+    const maker = vi.fn(async (_files: readonly File[]) => THUMB);
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {}, maker);
+    /* Ikke før Storage er hentet: da kan han fortsatt angre uten at noe er gjort. */
+    expect(maker).not.toHaveBeenCalled();
+    await settle();
+    expect(fake.tasks).toHaveLength(1);
+    expect(maker).toHaveBeenCalledTimes(1);
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].finish();
+    await delivery.done;
+    expect(maker).toHaveBeenCalledTimes(1);
+  });
+
+  it("venter ikke på bildet for å laste opp: filene går sin gang mens det lages", async () => {
+    const { maker, release } = slow();
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {}, maker);
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    expect(fake.tasks).toHaveLength(2);
+    fake.tasks[1].finish();
+    await settle();
+    /* Alt er oppe. Nå ventes det bare på bildet. */
+    expect(fake.commits).toHaveLength(0);
+    release(THUMB);
+    await delivery.done;
+    expect(written().thumb).toBe(THUMB);
+    expect(fake.deleted).toEqual([]);
+  });
+
+  it("rører ikke framdriften: tallene er de samme med og uten bilde", async () => {
+    async function numbers(maker?: (files: readonly File[]) => Promise<string>) {
+      fake.tasks = [];
+      const seen: DeliveryProgress[] = [];
+      const input = { files: [file(100), file(300)], text: "", shared: false };
+      const delivery = deliver(1, input, (progress) => seen.push({ ...progress }), maker);
+      await settle();
+      fake.tasks[0].progress(40);
+      fake.tasks[0].finish();
+      await settle();
+      fake.tasks[1].progress(150);
+      fake.tasks[1].finish();
+      await delivery.done;
+      return seen;
+    }
+    const without = await numbers();
+    expect(without.map((progress) => progress.sent)).toEqual([0, 40, 100, 100, 250, 400, 400]);
+    expect(await numbers(async () => THUMB)).toEqual(without);
+    expect(await numbers(async () => "")).toEqual(without);
+    expect(await numbers(() => Promise.reject(new Error("kan ikke lese fila")))).toEqual(without);
+  });
+
+  it("leverer med tomt bilde når det ikke lot seg lage", async () => {
+    const delivery = deliver(1, { files: [file(100, "video/mp4")], text: TEXT, shared: false }, () => {}, async () => "");
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBe("levert");
+    expect(written().thumb).toBe("");
+  });
+
+  it("leverer med tomt bilde når lagingen feiler, og sier ingenting om det", async () => {
+    const said = consoles();
+    const makers: ((files: readonly File[]) => Promise<string>)[] = [
+      () => Promise.reject(new Error(NAME)),
+      () => {
+        throw new Error(NAME);
+      },
+      /* En feil som ville blitt lest som et nei fra Storage om den slapp ut. */
+      () => Promise.reject(Object.assign(new Error(NAME), { code: "storage/unauthorized" })),
+    ];
+    for (const maker of makers) {
+      fake.tasks = [];
+      fake.commits = [];
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+      await settle();
+      fake.tasks[0].finish();
+      expect(await outcome(delivery.done)).toBe("levert");
+      expect(written().thumb).toBe("");
+      expect(fake.deleted).toEqual([]);
+    }
+    /* En avvisning ingen tok imot, ville felt hele kjøringen. Den får tid til å vise seg. */
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(said()).toEqual([]);
+  });
+
+  it("skriver aldri noe annet enn et bilde reglene tar imot: alt annet blir tomt, og beviset leveres", async () => {
+    const start = "data:image/jpeg;base64,/9j/";
+    const others: unknown[] = [
+      start + "A".repeat(30_001 - start.length),
+      "data:text/html;base64,PHNjcmlwdD4=",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      "data:image/png;base64,iVBORw0KGgo=",
+      "javascript:alert(1)",
+      "https://example.com/bilde.jpg",
+      `${THUMB}\n`,
+      undefined,
+      null,
+      7,
+      { thumb: THUMB },
+    ];
+    for (const bad of others) {
+      fake.tasks = [];
+      fake.commits = [];
+      const maker = async () => bad as string;
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+      await settle();
+      fake.tasks[0].finish();
+      expect(await outcome(delivery.done), String(bad).slice(0, 30)).toBe("levert");
+      expect(written().thumb, String(bad).slice(0, 30)).toBe("");
+    }
+  });
+
+  it("tar bildet på akkurat 30 000 tegn", async () => {
+    const start = "data:image/jpeg;base64,/9j/";
+    const longest = start + "A".repeat(30_000 - start.length);
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, async () => longest);
+    await settle();
+    fake.tasks[0].finish();
+    await delivery.done;
+    expect(written().thumb).toBe(longest);
+  });
+
+  it("AVBRYT mens det ventes på bildet: DeliveryCancelled, beviset skrives ikke, og filene slettes", async () => {
+    const { maker, release } = slow();
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {}, maker);
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].finish();
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+
+    delivery.cancel();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+
+    /* Bildet som kommer etterpå, fører ikke til noe. */
+    release(THUMB);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+  });
+
+  it("AVBRYT idet bildet er ferdig: så lenge beviset ikke er sendt, skrives det ikke", async () => {
+    /* Bildet er ferdig, og AVBRYT kommer ett og ett øyeblikk senere, helt til beviset er sendt.
+       Det er aldri noe imellom: enten er det avbrutt og ryddet, eller så er det levert. */
+    let cancelled = 0;
+    let delivered = 0;
+    for (let ticks = 0; ticks < 16; ticks++) {
+      fake.tasks = [];
+      fake.commits = [];
+      fake.deleted = [];
+      const { maker, release } = slow();
+      const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+      await settle();
+      fake.tasks[0].finish();
+      await settle();
+      release(THUMB);
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      const sent = fake.commits.length === 1;
+      delivery.cancel();
+      const result = await outcome(delivery.done);
+      await settle();
+      if (sent) {
+        expect(result, String(ticks)).toBe("levert");
+        expect(fake.deleted, String(ticks)).toEqual([]);
+        delivered++;
+      } else {
+        expect(result, String(ticks)).toBeInstanceOf(DeliveryCancelled);
+        expect(fake.commits, String(ticks)).toHaveLength(0);
+        expect(fake.deleted, String(ticks)).toEqual([fake.tasks[0].path]);
+        cancelled++;
+      }
+    }
+    expect(cancelled).toBeGreaterThan(0);
+    expect(delivered).toBeGreaterThan(0);
+  });
+
+  it("AVBRYT midt i en fil er som før, også mens bildet lages", async () => {
+    const { maker, fail } = slow();
+    const seen: number[] = [];
+    const input = { files: [file(100), file(200), file(300)], text: TEXT, shared: false };
+    const delivery = deliver(1, input, (progress) => seen.push(progress.sent), maker);
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].progress(50);
+    delivery.cancel();
+
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.tasks[1].cancelled).toBe(true);
+    expect(fake.tasks).toHaveLength(2);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+    expect(seen).toEqual([0, 100, 100, 150]);
+
+    /* At lagingen feiler etterpå, merkes ikke. */
+    fail(new Error("for sent"));
+    await settle();
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("AVBRYT før Storage er hentet: bildet lages ikke", async () => {
+    const maker = vi.fn(async (_files: readonly File[]) => THUMB);
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+    delivery.cancel();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryCancelled);
+    await settle();
+    expect(maker).not.toHaveBeenCalled();
+    expect(fake.tasks).toHaveLength(0);
+  });
+
+  it("lager ikke noe bilde for en levering som nektes uten å spørre serveren, eller når Storage ikke lar seg hente", async () => {
+    const maker = vi.fn(async (_files: readonly File[]) => THUMB);
+    const many = Array.from({ length: 21 }, () => file(1));
+    expect(await outcome(deliver(1, { files: [], text: "", shared: false }, () => {}, maker).done)).toBeInstanceOf(DeliveryRefused);
+    expect(await outcome(deliver(1, { files: many, text: "", shared: false }, () => {}, maker).done)).toBeInstanceOf(DeliveryRefused);
+    const long = { files: [file(1)], text: "a".repeat(2001), shared: false };
+    expect(await outcome(deliver(1, long, () => {}, maker).done)).toBeInstanceOf(DeliveryRefused);
+
+    fake.loadFails = new TypeError("Failed to fetch dynamically imported module");
+    expect(await outcome(deliver(1, { files: [file(1)], text: "", shared: false }, () => {}, maker).done)).toBeInstanceOf(NoContactError);
+    expect(maker).not.toHaveBeenCalled();
+  });
+
+  it("nettet svikter midt i en fil: som før, og bildet som var laget, skrives ingen steder", async () => {
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {}, async () => THUMB);
+    await settle();
+    fake.tasks[0].finish();
+    await settle();
+    fake.tasks[1].fail("storage/retry-limit-exceeded");
+    expect(await outcome(delivery.done)).toBeInstanceOf(NoContactError);
+    await settle();
+    expect(fake.commits).toHaveLength(0);
+    expect(fake.deleted).toEqual([fake.tasks[0].path, fake.tasks[1].path]);
+  });
+
+  it("serveren nekter beviset: DeliveryRefused og opprydning, som før", async () => {
+    fake.fails.set("commit", "permission-denied");
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, async () => THUMB);
+    await settle();
+    fake.tasks[0].finish();
+    expect(await outcome(delivery.done)).toBeInstanceOf(DeliveryRefused);
+    await settle();
+    expect(fake.deleted).toEqual([fake.tasks[0].path]);
+  });
+
+  it("venter på bildet til fire sekunder etter at det ble begynt på, og leverer så uten", async () => {
+    vi.useFakeTimers();
+    page();
+    const { maker, release } = slow();
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(maker).toHaveBeenCalledTimes(1);
+
+    /* Fila er oppe etter ett sekund. Fra da ventes det bare på bildet: klokka som passer på
+       en fil som står stille, er stoppet, og den eneste som går, er fristen for bildet. */
+    await vi.advanceTimersByTimeAsync(1000);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.commits).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS - 1000 - 1);
+    expect(fake.commits).toHaveLength(0);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("levert");
+    expect(written().thumb).toBe("");
+    expect(fake.deleted).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    /* Bildet som kommer etterpå, fører ikke til noe. */
+    release(THUMB);
+    await vi.advanceTimersByTimeAsync(10 * STILL_MS);
+    expect(fake.commits).toHaveLength(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it("et bilde som kommer rett før fristen, er med, og da er klokka stoppet", async () => {
+    vi.useFakeTimers();
+    const { maker, release } = slow();
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS - 1);
+    expect(ended).not.toHaveBeenCalled();
+
+    release(THUMB);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("levert");
+    expect(written().thumb).toBe(THUMB);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("tok opplastingen lengre tid enn fristen, ventes det ikke på bildet i det hele tatt", async () => {
+    vi.useFakeTimers();
+    const { maker } = slow();
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS + 6000);
+    expect(ended).not.toHaveBeenCalled();
+
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("levert");
+    expect(written().thumb).toBe("");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("et bilde som ble ferdig etter fristen, men før filene var oppe, er med: ingenting ventet på det", async () => {
+    vi.useFakeTimers();
+    const { maker, release } = slow();
+    const delivery = deliver(1, { files: [file(100), file(200)], text: TEXT, shared: false }, () => {}, maker);
+    await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS + 500);
+    release(THUMB);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(55_000);
+    fake.tasks[1].finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await outcome(delivery.done)).toBe("levert");
+    expect(written().thumb).toBe(THUMB);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("AVBRYT mens det ventes på bildet stopper klokka: ingenting skrives når fristen er ute", async () => {
+    vi.useFakeTimers();
+    const { maker } = slow();
+    const delivery = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, maker);
+    const ended = vi.fn();
+    void outcome(delivery.done).then(ended);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.tasks[0].finish();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ended).not.toHaveBeenCalled();
+
+    delivery.cancel();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended.mock.calls[0][0]).toBeInstanceOf(DeliveryCancelled);
+    expect(fake.deleted).toEqual([fake.tasks[0].path]);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * THUMB_WAIT_MS);
+    expect(fake.commits).toHaveLength(0);
+  });
+
+  describe("uten makeThumb: leveringen lager bildet selv, med thumbOf i src/lib/thumb.ts", () => {
+    /** Nettleseren slik thumbOf ser den: en createImageBitmap som svarer når testen sier fra,
+        og et liksom-lerret som gir THUMB. Siden er framme hele tiden. Det viser at leveringen
+        er koblet til thumbOf, ikke at en nettleser tegner riktig. */
+    function browser() {
+      const state = { canvases: 0, drawn: [] as unknown[] };
+      vi.stubGlobal("document", {
+        visibilityState: "visible",
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        createElement: () => {
+          state.canvases++;
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => ({ drawImage: (source: unknown) => state.drawn.push(source) }),
+            toDataURL: () => THUMB,
+          };
+        },
+      });
+      const bitmap = { width: 4000, height: 3000, close: vi.fn() };
+      let release!: () => void;
+      const read = new Promise<typeof bitmap>((resolve) => {
+        release = () => resolve(bitmap);
+      });
+      const create = vi.fn((_file: Blob, _options?: ImageBitmapOptions) => read);
+      vi.stubGlobal("createImageBitmap", create);
+      return { state, bitmap, create, release };
+    }
+
+    it("leser det første bildet, tegner det og skriver det sammen med beviset", async () => {
+      const { state, bitmap, create, release } = browser();
+      release();
+      const image = file(200, "image/jpeg");
+      const delivery = deliver(1, { files: [file(100, "video/mp4"), image, file(300)], text: TEXT, shared: false }, () => {});
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        fake.tasks.at(-1)!.finish();
+        await settle();
+      }
+      await delivery.done;
+
+      expect(written().thumb).toBe(THUMB);
+      expect(create).toHaveBeenCalledExactlyOnceWith(image, { imageOrientation: "from-image" });
+      expect(state.drawn).toEqual([bitmap]);
+      expect(state.canvases).toBe(1);
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("et bilde nettleseren brukte lang tid på, er med når opplastingen tok enda lengre", async () => {
+      vi.useFakeTimers();
+      const { state, bitmap, release } = browser();
+      const delivery = deliver(1, { files: [file(100, "image/jpeg")], text: TEXT, shared: false }, () => {});
+      /* Bildet er lest etter fire og et halvt sekund. Fila er oppe etter et minutt. */
+      await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS + 500);
+      release();
+      await vi.advanceTimersByTimeAsync(60_000 - THUMB_WAIT_MS - 500);
+      fake.tasks[0].finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await outcome(delivery.done)).toBe("levert");
+
+      expect(written().thumb).toBe(THUMB);
+      expect(state.drawn).toEqual([bitmap]);
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("en lesing som aldri svarer, holder ikke leveringen lenger enn fristen", async () => {
+      vi.useFakeTimers();
+      const { state, create } = browser();
+      const delivery = deliver(1, { files: [file(100, "image/jpeg")], text: TEXT, shared: false }, () => {});
+      const ended = vi.fn();
+      void outcome(delivery.done).then(ended);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(create).toHaveBeenCalledTimes(1);
+      fake.tasks[0].finish();
+      await vi.advanceTimersByTimeAsync(THUMB_WAIT_MS - 1);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ended).toHaveBeenCalledExactlyOnceWith("levert");
+      expect(written().thumb).toBe("");
+      expect(state.canvases).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  it("skriver aldri bildet i konsollen", async () => {
+    const all = consoles();
+    fake.fails.set("commit", "permission-denied");
+    const refused = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, async () => THUMB);
+    await settle();
+    fake.tasks[0].finish();
+    await outcome(refused.done);
+    fake.fails.set("commit", "unknown");
+    const failed = deliver(1, { files: [file(100)], text: TEXT, shared: false }, () => {}, async () => THUMB);
+    await settle();
+    fake.tasks[1].finish();
+    await outcome(failed.done);
+    expect(JSON.stringify(all())).not.toContain("data:image");
   });
 });
 
@@ -1021,12 +1529,31 @@ describe("deliver: opprydningen når en fil ikke finnes ennå", () => {
 });
 
 describe("loadProofContent", () => {
-  const stored: Fields = { text: "Tekst", files: [{ path: "proof/02/a", type: "image/png", size: 5 }] };
+  const thumb = `data:image/jpeg;base64,/9j/${"A".repeat(400)}==`;
+  const stored: Fields = { text: "Tekst", files: [{ path: "proof/02/a", type: "image/png", size: 5 }], thumb };
 
   it("leser proofContents/{måned} med to sifre", async () => {
     fake.documents.set("proofContents/02", stored);
     await expect(loadProofContent(2)).resolves.toEqual(stored);
     expect(fake.asked).toEqual([{ what: "get", path: "proofContents/02" }]);
+  });
+
+  it("gir beviset uten bilde når det lille bildet er tomt, mangler eller ikke er et JPEG-bilde", async () => {
+    const { text, files } = stored;
+    for (const bad of ["", undefined, "data:text/html;base64,PHNjcmlwdD4=", "https://example.com/bilde.jpg", 7]) {
+      fake.documents.set("proofContents/02", bad === undefined ? { text, files } : { text, files, thumb: bad });
+      await expect(loadProofContent(2), String(bad)).resolves.toEqual({ text, files, thumb: null });
+    }
+  });
+
+  it("leser hver gang det blir spurt: lageret ligger utenfor (src/lib/proof-cache.ts)", async () => {
+    fake.documents.set("proofContents/02", stored);
+    await loadProofContent(2);
+    await loadProofContent(2);
+    expect(fake.asked).toEqual([
+      { what: "get", path: "proofContents/02" },
+      { what: "get", path: "proofContents/02" },
+    ]);
   });
 
   it("gir null når serveren nekter, når dokumentet mangler, og når det ikke er et bevis", async () => {

@@ -55,18 +55,51 @@ export function rowMark(state: RowState, month: TourMonth, role: Role, proofsOn:
   return fresh ? "new-proof" : "done";
 }
 
+/** Kan raden få det lille bildet fra beviset? Bare en spilt rad, og bare når den som ser på,
+    får lese beviset: Papasan alltid, de andre tre når det er delt. Da er det samme svar som
+    for selve beviset på billetten (stubParts i stub.ts).
+    Svaret bestemmer også om raden holder av plass til bildet, og om serveren blir spurt: det
+    spørres aldri om et bevis en ikke får lese. Er bryteren av (proofsOn er false), får ingen
+    rad noe bilde, og ingenting leses. */
+export function rowPicture(state: RowState, month: TourMonth, role: Role, proofsOn: boolean): boolean {
+  if (!proofsOn || state !== "played" || month.proof == null) return false;
+  return role === "papasan" || month.proof.shared;
+}
+
+/** En måned raden skal ha det lille bildet for: måneden (1–12), og når beviset ble levert.
+    Tidspunktet sier hvilken levering bildet hører til (src/lib/proof-cache.ts). */
+export type PictureMonth = { n: number; deliveredAt: Date };
+
+/** Månedene det skal hentes et lite bilde til, for den som ser på. months er de tolv månedene,
+    januar først. Det er de samme på plakaten og i arkivet bak passet. */
+export function pictureMonths(months: readonly TourMonth[], role: Role, now: Date, proofsOn: boolean): PictureMonth[] {
+  if (!proofsOn) return [];
+  const states = rowStates(months.map((month) => rowInput(month, role, now)));
+  return months.flatMap((month, i) =>
+    month.proof != null && rowPicture(states[i], month, role, proofsOn)
+      ? [{ n: month.n, deliveredAt: month.proof.deliveredAt }]
+      : [],
+  );
+}
+
 /** Turnéen slik plakaten får den: på vei, uten kontakt, eller klar med tolv måneder. */
 export type TourAnswer =
   | { status: "loading" }
   | { status: "no-contact" }
   | { status: "ready"; months: TourMonth[] };
 
-/** Månedene plakaten viser, eller null når den ikke har noen å vise. kept er dem den viste sist.
-    Hentes turnéen på nytt etter en levering, en deling eller et stempel, står de forrige til
-    svaret kommer, så billetten ikke blir borte under den som ser på. Får vi ikke kontakt,
-    slippes de: da skal skjermen med PRØV IGJEN komme, og etter den begynner vi på nytt. */
+/** Månedene plakaten og Backstage viser, eller null når det ikke er noen å vise. kept er dem
+    de viste sist. Hentes turnéen på nytt etter en levering, en deling eller et stempel, står de
+    forrige til svaret kommer, så billetten ikke blir borte under den som ser på. Får vi ikke
+    kontakt, slippes de: da skal skjermen med PRØV IGJEN komme, og etter den begynner vi på nytt. */
 export function keptMonths(kept: TourMonth[] | null, tour: TourAnswer): TourMonth[] | null {
   if (tour.status === "ready") return tour.months;
   if (tour.status === "no-contact") return null;
   return kept;
+}
+
+/** Måneden den røde raden er for, eller null når ingen er rød. */
+export function currentMonth(months: readonly TourMonth[], role: Role, now: Date): number | null {
+  const at = rowStates(months.map((month) => rowInput(month, role, now))).indexOf("now");
+  return at === -1 ? null : months[at].n;
 }

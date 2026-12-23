@@ -1,26 +1,42 @@
 import type { MouseEvent } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useSlip } from "./useSlip";
 
 /* Å lukke en billett eller backstage skal ikke legge noe nytt i historikken, for da åpner
-   Tilbake-knappen det som nettopp ble lukket. Kom vi fra plakaten, går vi ett steg tilbake.
-   Kom vi rett inn (en månedslenke, eller en adresse skrevet inn), finnes det ingen plakat
-   under, og da byttes siden ut med plakaten. */
+   Tilbake-knappen det som nettopp ble lukket. Kom vi fra en rad eller fra passet, går vi ett
+   steg tilbake, dit vi kom fra: plakaten, eller Backstage når billetten ble åpnet fra arkivet.
+   Kom vi rett inn (en månedslenke, eller en adresse skrevet inn), har vi ikke vært på plakaten,
+   og da byttes adressen ut med den. */
 
-/** Det plakaten sender med når den åpner en billett eller backstage. */
+/** Det passet og radene sender med når de åpner backstage eller en billett. Radene står på
+    plakaten og i arkivet bak passet, og sender det samme begge steder. */
 export const FROM_POSTER = { fromPoster: true } as const;
 
-/** close lukker. onClick er til ×-lenken, som fortsatt peker på plakaten. */
-export function useClose(): { close: () => void; onClick: (event: MouseEvent) => void } {
+/** Papiret over plakaten, og veien ut av det: krysset, som fortsatt er en lenke til plakaten,
+    og Escape. busy er mens det ikke kan lukkes. */
+export function useClose(busy = false) {
   const navigate = useNavigate();
   const state: unknown = useLocation().state;
+  const { sheet, leave } = useSlip();
   const fromPoster =
     typeof state === "object" && state !== null && "fromPoster" in state && state.fromPoster === true;
 
   const close = useCallback(() => {
-    if (fromPoster) navigate(-1);
-    else navigate("/", { replace: true });
-  }, [fromPoster, navigate]);
+    if (busy) return;
+    leave(() => {
+      if (fromPoster) navigate(-1);
+      else navigate("/", { replace: true });
+    });
+  }, [busy, fromPoster, leave, navigate]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [close]);
 
   const onClick = useCallback(
     (event: MouseEvent) => {
@@ -30,5 +46,5 @@ export function useClose(): { close: () => void; onClick: (event: MouseEvent) =>
     [close],
   );
 
-  return { close, onClick };
+  return { sheet, onClick };
 }

@@ -2,7 +2,21 @@ import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, type RulesTestEnvironment, type TokenOptions } from "@firebase/rules-unit-testing";
 import firebase from "firebase/compat/app";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AUDIENCE, HERMAN, HOUR, MINSTEMANN, MINUTE, MOR, PAPASAN, STRANGER, YEAR, connect, fill, fromNow } from "./emulator";
+import {
+  AUDIENCE,
+  HERMAN,
+  HOUR,
+  MINSTEMANN,
+  MINUTE,
+  MOR,
+  PAPASAN,
+  STRANGER,
+  THUMB,
+  YEAR,
+  connect,
+  fill,
+  fromNow,
+} from "./emulator";
 
 /* Sikkerhetsreglene, prøvd mot Firestore-emulatoren. Numrene i overskriftene er numrene i
    lista over hva reglene skal holde. Overskriftene uten nummer kommer i tillegg.
@@ -62,7 +76,7 @@ function google(email: string, overrides: TokenOptions = {}): Db {
 function everyWrite(db: Db): Promise<unknown>[] {
   const month = { title: "Test", text: "Tekst", opensAt: fromNow(-HOUR) };
   const proof = { deliveredAt: fromNow(0), shared: true };
-  const content = { text: "Tekst", files: [{ path: "proof/01/a", type: "image/png", size: 1 }] };
+  const content = { text: "Tekst", files: [{ path: "proof/01/a", type: "image/png", size: 1 }], thumb: THUMB };
   const reaction = { stamp: "godkjent", comment: "Tekst", stampedAt: firebase.firestore.FieldValue.serverTimestamp() };
   return [
     db.doc("guests/ny@example.com").set({ role: "papasan" }),

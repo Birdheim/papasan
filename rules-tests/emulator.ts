@@ -38,6 +38,10 @@ export function fromNow(ms: number): Date {
   return new Date(Date.now() + ms);
 }
 
+/** Det lille bildet i et bevis, slik siden skriver det: en data-URL med JPEG i base64. Her er
+    det bare begynnelsen av en JPEG-fil. Reglene ser på formen, ikke på om det lar seg tegne. */
+export const THUMB = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const YEAR = 365 * 24 * HOUR;

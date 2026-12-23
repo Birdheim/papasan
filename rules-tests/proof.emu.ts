@@ -26,6 +26,7 @@ import {
   MOR,
   PAPASAN,
   STRANGER,
+  THUMB,
   YEAR,
   clearAccounts,
   connect,
@@ -57,14 +58,21 @@ const THE_OTHERS: [string, Role][] = [
   [MINSTEMANN, "minstemann"],
 ];
 
+/* Februar har det lille bildet til plakaten. Mars har ikke noe: der står feltet tomt i
+   databasen, og siden leser det som at bildet mangler. */
 const FEBRUARY = {
   text: "Tekst februar",
   files: [
     { path: "proof/02/a", type: "image/png", size: 8 },
     { path: "proof/02/b", type: "video/mp4", size: 16 },
   ],
+  thumb: THUMB,
 };
-const MARCH = { text: "Tekst mars", files: [{ path: "proof/03/a", type: "image/png", size: 8 }] };
+const MARCH = { text: "Tekst mars", files: [{ path: "proof/03/a", type: "image/png", size: 8 }], thumb: "" };
+const MARCH_READ = { ...MARCH, thumb: null };
+
+/** Lager det lille bildet, i stedet for lerretet nettleseren har og Node ikke har. */
+const withThumb = async () => THUMB;
 
 function bytes(size: number, first = 1): Uint8Array<ArrayBuffer> {
   const content = new Uint8Array(size);
@@ -187,8 +195,11 @@ describe("deliver: Papasan leverer et bevis", () => {
     expect(Math.abs((proof!.deliveredAt as Timestamp).toMillis() - before)).toBeLessThan(MINUTE);
 
     const content = await stored("proofContents/01");
-    expect(Object.keys(content!).sort()).toEqual(["files", "text"]);
+    expect(Object.keys(content!).sort()).toEqual(["files", "text", "thumb"]);
     expect(content!.text).toBe(TEXT);
+    /* Under Node er det ikke noe lerret å tegne på. Da leveres beviset med tomt bilde, slik
+       det gjør i en nettleser som ikke klarer å lese fila. */
+    expect(content!.thumb).toBe("");
     const files = content!.files as { path: string; type: string; size: number }[];
     expect(files.map(({ type, size }) => ({ type, size }))).toEqual([
       { type: "image/png", size: small.size },
@@ -217,10 +228,65 @@ describe("deliver: Papasan leverer et bevis", () => {
     expect(tour[0].proof?.shared).toBe(true);
     expect(Math.abs(tour[0].proof!.deliveredAt.getTime() - Date.now())).toBeLessThan(MINUTE);
     const content = await loadProofContent(1);
-    expect(content).toEqual({ text: "", files: [{ path: expect.any(String), type: "image/jpeg", size: 500 }] });
+    expect(content).toEqual({ text: "", files: [{ path: expect.any(String), type: "image/jpeg", size: 500 }], thumb: null });
     const shown = await fetch(await fileUrl(content!.files[0].path));
     expect(shown.headers.get("content-type")).toBe("image/jpeg");
     expect(new Uint8Array(await shown.arrayBuffer())).toEqual(bytes(500));
+  });
+
+  it("leverer det lille bildet sammen med beviset, og siden leser det igjen", async () => {
+    await signIn(PAPASAN);
+    const seen: DeliveryProgress[] = [];
+    const input = { files: [file(1000, "image/jpeg"), file(2000, "video/mp4", 2)], text: TEXT, shared: true };
+    await deliver(1, input, (progress) => seen.push({ ...progress }), withThumb).done;
+
+    const content = await stored("proofContents/01");
+    expect(Object.keys(content!).sort()).toEqual(["files", "text", "thumb"]);
+    expect(content!.thumb).toBe(THUMB);
+    /* Bildet står bare der: ikke i dokumentet alle fire får lese, og ikke som en fil. */
+    expect(Object.keys((await stored("proofs/01"))!).sort()).toEqual(["deliveredAt", "shared"]);
+    expect(await storedUnder(env, "proof/01")).toHaveLength(2);
+    /* Framdriften teller filene, ikke bildet. */
+    expect(seen[0]).toEqual({ sent: 0, total: 3000 });
+    expect(seen.at(-1)).toEqual({ sent: 3000, total: 3000 });
+
+    const read = await loadProofContent(1);
+    expect(read!.thumb).toBe(THUMB);
+    for (const [email] of THE_OTHERS) {
+      await signIn(email);
+      expect((await loadProofContent(1))!.thumb, email).toBe(THUMB);
+    }
+  });
+
+  it("leverer det største bildet reglene tar, på 30 000 tegn", async () => {
+    await signIn(PAPASAN);
+    const start = "data:image/jpeg;base64,/9j/";
+    const longest = start + "A".repeat(30_000 - start.length);
+    await deliver(1, { files: [file(1000, "image/png")], text: TEXT, shared: false }, () => {}, async () => longest).done;
+    expect((await stored("proofContents/01"))!.thumb).toBe(longest);
+    expect((await loadProofContent(1))!.thumb).toBe(longest);
+  });
+
+  it("leverer beviset uten bilde når det som ble laget, ikke er noe reglene tar: serveren nekter det ikke", async () => {
+    await signIn(PAPASAN);
+    const start = "data:image/jpeg;base64,/9j/";
+    const bad: [number, string][] = [
+      [1, start + "A".repeat(30_001 - start.length)],
+      [5, "data:image/svg+xml;base64,PHN2Zz4="],
+    ];
+    for (const [n, made] of bad) {
+      await deliver(n, { files: [file(1000, "image/png")], text: TEXT, shared: false }, () => {}, async () => made).done;
+      expect((await stored(`proofContents/0${n}`))!.thumb, String(n)).toBe("");
+      expect((await loadProofContent(n))!.thumb, String(n)).toBeNull();
+    }
+  });
+
+  it("leverer beviset uten bilde når bildet ikke lot seg lage", async () => {
+    await signIn(PAPASAN);
+    const failing = () => Promise.reject(new Error("kan ikke lese fila"));
+    await deliver(1, { files: [file(1000, "image/heic")], text: TEXT, shared: false }, () => {}, failing).done;
+    expect((await stored("proofContents/01"))!.thumb).toBe("");
+    expect(await storedUnder(env, "proof/01")).toHaveLength(1);
   });
 
   it("kan levere tjue filer", async () => {
@@ -513,14 +579,14 @@ describe("loadProofContent: hvem som får lese innholdet", () => {
   it("Papasan leser sitt eget, delt eller ikke, og får null der ingenting er levert", async () => {
     await signIn(PAPASAN);
     await expect(loadProofContent(2)).resolves.toEqual(FEBRUARY);
-    await expect(loadProofContent(3)).resolves.toEqual(MARCH);
+    await expect(loadProofContent(3)).resolves.toEqual(MARCH_READ);
     await expect(loadProofContent(1)).resolves.toBeNull();
   });
 
   it("Herman, mor og minstemann leser det delte, og får null for det som ikke er delt", async () => {
     for (const [email] of THE_OTHERS) {
       await signIn(email);
-      await expect(loadProofContent(3), email).resolves.toEqual(MARCH);
+      await expect(loadProofContent(3), email).resolves.toEqual(MARCH_READ);
       await expect(loadProofContent(2), email).resolves.toBeNull();
       await expect(loadProofContent(1), email).resolves.toBeNull();
     }
@@ -586,9 +652,11 @@ describe("hele gangen: levert som «bare jeg», så delt, så stemplet", () => {
   it("de andre ser ingenting før det er delt, og alle ser stempelet til slutt", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await signIn(PAPASAN);
-    await deliver(1, { files: [file(1200, "image/png")], text: TEXT, shared: false }, () => {}).done;
+    await deliver(1, { files: [file(1200, "image/png")], text: TEXT, shared: false }, () => {}, withThumb).done;
     const his = await loadProofContent(1);
     expect(his!.text).toBe(TEXT);
+    /* Det lille bildet følger beviset: de andre får det i samme øyeblikk som resten, ikke før. */
+    expect(his!.thumb).toBe(THUMB);
     const path = his!.files[0].path;
 
     for (const [email, role] of THE_OTHERS) {

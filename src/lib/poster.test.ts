@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Reaction, Role, TourMonth } from "../types";
 import { ROLES } from "../types";
-import { keptMonths, rowInput, rowMark, rowStates, type RowInput, type RowState } from "./poster";
+import {
+  keptMonths,
+  pictureMonths,
+  rowInput,
+  rowMark,
+  rowPicture,
+  rowStates,
+  type RowInput,
+  type RowState,
+} from "./poster";
+import { stubParts } from "./stub";
 
 /** Tolv rader der de første `opened` månedene er åpne og månedene i `delivered` (1–12) er levert. */
 function year(opened: number, delivered: number[] = []): RowInput[] {
@@ -140,6 +150,154 @@ describe("rowMark", () => {
         expect(rowMark(state, { n: 3, challenge, proof: null, reaction: null }, role, true)).toBeNull();
         expect(rowMark(state, shared, role, false)).toBeNull();
       }
+    }
+  });
+});
+
+describe("rowPicture", () => {
+  const challenge = { title: "Tittel", text: "Tekst" };
+  const deliveredAt = new Date("2027-03-21T12:00:00Z");
+  const reaction: Reaction = { stamp: "raatt", comment: "", stampedAt: new Date("2027-03-22T12:00:00Z") };
+  const unshared: TourMonth = { n: 3, challenge, proof: { deliveredAt, shared: false }, reaction: null };
+  const shared: TourMonth = { n: 3, challenge, proof: { deliveredAt, shared: true }, reaction: null };
+  const stamped: TourMonth = { ...shared, reaction };
+  const undelivered: TourMonth = { n: 3, challenge, proof: null, reaction: null };
+  const everyone: readonly Role[] = ROLES;
+  const others = everyone.filter((role) => role !== "papasan");
+
+  it("Papasan får bilde på hver spilt rad, delt eller ikke: beviset er hans eget", () => {
+    for (const month of [unshared, shared, stamped]) expect(rowPicture("played", month, "papasan", true)).toBe(true);
+  });
+
+  it("Herman, mor og minstemann får bilde bare når beviset er delt", () => {
+    expect(others).toHaveLength(3);
+    for (const role of others) {
+      expect(rowPicture("played", shared, role, true), role).toBe(true);
+      expect(rowPicture("played", stamped, role, true), role).toBe(true);
+      expect(rowPicture("played", unshared, role, true), role).toBe(false);
+    }
+  });
+
+  it("en rad som ikke er spilt, får aldri bilde", () => {
+    const notPlayed: RowState[] = ["now", "open", "coming"];
+    for (const state of notPlayed) {
+      for (const role of everyone) {
+        for (const month of [unshared, shared, stamped, undelivered]) {
+          expect(rowPicture(state, month, role, true)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("uten bevis er det ikke noe bilde, hva raden enn sier", () => {
+    for (const role of everyone) expect(rowPicture("played", undelivered, role, true)).toBe(false);
+  });
+
+  it("med bryteren av får ingen rad bilde", () => {
+    const states: RowState[] = ["played", "now", "open", "coming"];
+    for (const state of states) {
+      for (const role of everyone) {
+        for (const month of [unshared, shared, stamped, undelivered]) {
+          expect(rowPicture(state, month, role, false)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("svarer det samme som billetten gjør om selve beviset", () => {
+    /* Bildet er en del av beviset. Raden skal aldri vise mer enn billetten, og heller ikke mindre. */
+    for (const proofsOn of [true, false]) {
+      for (const role of everyone) {
+        for (const month of [unshared, shared, stamped, undelivered]) {
+          const onTicket = stubParts(month, role, proofsOn)?.content === true;
+          expect(rowPicture("played", month, role, proofsOn), `${role} ${proofsOn}`).toBe(onTicket);
+        }
+      }
+    }
+  });
+});
+
+describe("pictureMonths", () => {
+  const deliveredAt = new Date("2027-03-21T12:00:00Z");
+  const now = new Date("2027-03-25T12:00:00Z");
+  const everyone: readonly Role[] = ROLES;
+
+  /** Tolv måneder. De første `opened` har utfordring. proofs sier hvilke som er levert, og om
+      de er delt. */
+  function tour(opened: number, proofs: Record<number, boolean> = {}): TourMonth[] {
+    return Array.from({ length: 12 }, (_, i): TourMonth => {
+      const n = i + 1;
+      return {
+        n,
+        challenge: n <= opened ? { title: `Test ${n}`, text: "Tekst" } : null,
+        proof: n in proofs ? { deliveredAt, shared: proofs[n] } : null,
+        reaction: null,
+      };
+    });
+  }
+
+  /** Månedene det hentes bilde til, som tall. */
+  function numbers(months: TourMonth[], role: Role, proofsOn: boolean): number[] {
+    return pictureMonths(months, role, now, proofsOn).map(({ n }) => n);
+  }
+
+  it("Papasan: alle de spilte månedene, i rekkefølge", () => {
+    expect(numbers(tour(3, { 1: true, 2: false }), "papasan", true)).toEqual([1, 2]);
+    expect(numbers(tour(3, { 3: false, 1: false }), "papasan", true)).toEqual([1, 3]);
+  });
+
+  it("de andre tre: bare de spilte månedene som er delt", () => {
+    for (const role of everyone.filter((r) => r !== "papasan")) {
+      expect(numbers(tour(3, { 1: true, 2: false, 3: true }), role, true), role).toEqual([1, 3]);
+      expect(numbers(tour(3, { 1: false, 2: false }), role, true), role).toEqual([]);
+    }
+  });
+
+  it("ingen spilte måneder: ingenting å hente", () => {
+    for (const role of everyone) expect(numbers(tour(3), role, true)).toEqual([]);
+  });
+
+  it("et bevis for en måned uten utfordring gir ikke noe bilde: raden er ikke spilt", () => {
+    for (const role of everyone) {
+      expect(numbers(tour(2, { 1: true, 5: true }), role, true), role).toEqual([1]);
+    }
+  });
+
+  it("hele året spilt og delt: tolv bilder, ett for hver måned", () => {
+    const all = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, true]));
+    for (const role of everyone) {
+      expect(numbers(tour(12, all), role, true)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    }
+  });
+
+  it("er akkurat de månedene der billetten viser beviset og raden er spilt", () => {
+    const months = tour(4, { 1: true, 2: false, 3: true, 7: true });
+    for (const role of everyone) {
+      const states = rowStates(months.map((month) => rowInput(month, role, now)));
+      const onTicket = months
+        .filter((month, i) => states[i] === "played" && stubParts(month, role, true)?.content === true)
+        .map((month) => month.n);
+      expect(numbers(months, role, true), role).toEqual(onTicket);
+    }
+  });
+
+  it("sier når hvert bevis ble levert, så bildet hentes for akkurat den leveringen", () => {
+    const again = new Date("2027-04-02T12:00:00Z");
+    const months = tour(3, { 1: true, 2: true });
+    months[1] = { ...months[1], proof: { deliveredAt: again, shared: true } };
+    for (const role of everyone) {
+      expect(pictureMonths(months, role, now, true), role).toEqual([
+        { n: 1, deliveredAt },
+        { n: 2, deliveredAt: again },
+      ]);
+    }
+  });
+
+  it("med bryteren av hentes ingenting, for noen", () => {
+    const all = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, true]));
+    for (const role of everyone) {
+      expect(numbers(tour(12, all), role, false)).toEqual([]);
+      expect(numbers(tour(3, { 1: true, 2: false }), role, false)).toEqual([]);
     }
   });
 });

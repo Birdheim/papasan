@@ -19,8 +19,11 @@ export type ProofStatus = { deliveredAt: Date; shared: boolean };
 export type ProofFile = { path: string; type: string; size: number };
 
 /** Selve beviset: det Papasan skrev, og bildene og videoene. Ligger i proofContents/{01..12},
-    for seg selv, så de andre bare får lese det når det er delt. */
-export type ProofContent = { text: string; files: ProofFile[] };
+    for seg selv, så de andre bare får lese det når det er delt.
+    thumb er det lille bildet til raden på plakaten, som en data-URL (src/lib/thumb.ts), eller
+    null når beviset ikke har noe. Det ligger her og ikke i proofs, så det er akkurat like
+    synlig som resten av beviset. */
+export type ProofContent = { text: string; files: ProofFile[]; thumb: string | null };
 
 /** Hermans stempel. Ordene på skjermen er RÅTT, GODKJENT og TVILSOMT. */
 export type Stamp = "raatt" | "godkjent" | "tvilsomt";

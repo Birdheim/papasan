@@ -1,6 +1,7 @@
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore/lite";
 import type { UploadTask } from "firebase/storage";
 import { db, loadStorage, type StorageKit } from "../firebase";
+import { isThumb, thumbOf } from "../lib/thumb";
 import { two } from "../lib/tour";
 import { NoContactError, type ProofContent, type ProofFile, type Stamp } from "../types";
 import { proofContentFrom, proofFrom } from "./parse";
@@ -49,6 +50,10 @@ const STILL_MS = STALL_MS + 30 * 1000;
    ferdig rett etterpå. Fem sekunder rekker det vanlige. Et halvt minutt til er for en stor
    video som serveren bruker tid på å sette sammen. Etter det er det ikke flere forsøk. */
 const TIDY_AGAIN_MS: readonly number[] = [5 * 1000, 30 * 1000];
+
+/* Så lenge etter at det lille bildet ble begynt på, venter en levering på det. Er filene oppe
+   og tiden ute, skrives beviset uten bilde. */
+const THUMB_WAIT_MS = 4 * 1000;
 
 /** Som ask, men for spørsmål der et nei ikke er et svar vi kan bruke. Da er noe galt i
     oppsettet, og koden skrives. */
@@ -99,11 +104,14 @@ function remove(kit: StorageKit, path: string, waits: readonly number[]): void {
 
 /** Laster opp filene og skriver beviset. onProgress kalles underveis.
     Filene lastes opp én om gangen. Til slutt skrives innholdet og selve leveringen i samme
-    omgang, så det aldri finnes det ene uten det andre. */
+    omgang, så det aldri finnes det ene uten det andre.
+    Det lille bildet til plakaten (thumb) lages her, av det første bildet. makeThumb er til
+    testene, som ikke har noe lerret å tegne på. */
 export function deliver(
   n: number,
   input: { files: File[]; text: string; shared: boolean },
   onProgress: (progress: DeliveryProgress) => void,
+  makeThumb: (files: readonly File[]) => Promise<string> = thumbOf,
 ): Delivery {
   const month = two(n);
   const total = input.files.reduce((sum, file) => sum + file.size, 0);
@@ -164,6 +172,14 @@ export function deliver(
     report(0);
     const { sdk, storage } = await insist(loadStorage);
     storage.maxUploadRetryTime = STALL_MS;
+    if (halted) throw halted;
+
+    /* Det lille bildet lages mens filene lastes opp. Det trengs først når beviset skrives, og
+       er som regel ferdig lenge før. Det rører verken framdriften, opplastingen eller
+       opprydningen, og kan aldri felle leveringen: alt som går galt, gir et tomt bilde. */
+    const picture = new Promise<string>((resolve) => resolve(makeThumb(input.files))).catch(() => "");
+    /* Lenger enn til da venter leveringen ikke på bildet. */
+    const pictureDue = Date.now() + THUMB_WAIT_MS;
 
     const files: ProofFile[] = [];
     let before = 0;
@@ -199,9 +215,28 @@ export function deliver(
     }
     if (halted) throw halted;
 
+    /* Er bildet ikke ferdig når filene er oppe, ventes det på det her, men ikke lenger enn til
+       pictureDue. Tok opplastingen lengre tid enn det, ventes det ikke i det hele tatt: bildet
+       er med hvis det er ferdig, hvor lang tid det enn brukte, og ellers ikke. AVBRYT virker
+       imens. */
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<string>((resolve) => {
+      waiting = setTimeout(() => resolve(""), pictureDue - Date.now());
+    });
+    let made: string;
+    try {
+      made = await Promise.race([picture, stopped, gaveUp]);
+    } finally {
+      clearTimeout(waiting);
+    }
+    if (halted) throw halted;
+    /* Noe annet enn et bilde reglene tar imot, skrives aldri: da ville serveren nektet hele
+       beviset. */
+    const thumb = isThumb(made) ? made : "";
+
     writing = true;
     const batch = writeBatch(db);
-    batch.set(doc(db, "proofContents", month), { text: input.text, files });
+    batch.set(doc(db, "proofContents", month), { text: input.text, files, thumb });
     batch.set(doc(db, "proofs", month), { deliveredAt: serverTimestamp(), shared: input.shared });
     if ((await ask(() => batch.commit())) === REFUSED) throw new DeliveryRefused();
   }

@@ -1,4 +1,4 @@
-import Logo from "./Logo";
+import Foot from "./Foot";
 import SignInButton from "./SignInButton";
 
 type Props = {
@@ -6,22 +6,21 @@ type Props = {
   inApp: boolean;
   /** Innloggingsvinduet ble lukket eller stoppet. */
   interrupted: boolean;
+  /** Siden finner ut hvem som er der. Da er knappen og linja borte, og veggen står, uten ord. */
+  away: boolean;
   onSignIn: () => void;
 };
 
-/** Døra: logoen, én knapp og linja under. */
-export default function Door({ inApp, interrupted, onSignIn }: Props) {
+/** Døra: veggen på avstand, én knapp og linja under. */
+export default function Door({ inApp, interrupted, away, onSignIn }: Props) {
   return (
-    <main className="plain door">
-      <h1 className="door-logo">
-        <Logo />
-      </h1>
+    <Foot id="door-foot" away={away}>
       {inApp && <p className="notice">Åpne siden i Safari eller Chrome.</p>}
-      <SignInButton onClick={onSignIn} />
       <p className="notice" role="status">
         {interrupted && "Innloggingen ble avbrutt. Prøv igjen."}
       </p>
+      <SignInButton onClick={onSignIn} />
       <p className="door-line">Står du ikke på lista, kommer du ikke inn.</p>
-    </main>
+    </Foot>
   );
 }

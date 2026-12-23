@@ -83,12 +83,61 @@ describe("proofContentFrom", () => {
     { path: "proof/01/b", type: "video/mp4", size: 3400 },
   ];
 
+  /* Det lille bildet, slik siden lager det: en data-URL med JPEG i base64. */
+  const thumb = `data:image/jpeg;base64,/9j/${"A".repeat(400)}==`;
+
   it("leser teksten og filene, i rekkefølgen de ligger", () => {
-    expect(proofContentFrom({ text: "Tekst\nmed to linjer", files })).toEqual({ text: "Tekst\nmed to linjer", files });
+    expect(proofContentFrom({ text: "Tekst\nmed to linjer", files, thumb: "" })).toEqual({
+      text: "Tekst\nmed to linjer",
+      files,
+      thumb: null,
+    });
   });
 
   it("tar en tom tekst: den er valgfri", () => {
-    expect(proofContentFrom({ text: "", files })).toEqual({ text: "", files });
+    expect(proofContentFrom({ text: "", files, thumb: "" })).toEqual({ text: "", files, thumb: null });
+  });
+
+  it("leser det lille bildet når det er en data-URL med JPEG", () => {
+    expect(proofContentFrom({ text: "Tekst", files, thumb })).toEqual({ text: "Tekst", files, thumb });
+  });
+
+  it("tar det lille bildet på akkurat 30 000 tegn, og ikke ett til", () => {
+    const start = "data:image/jpeg;base64,/9j/";
+    const longest = start + "A".repeat(30_000 - start.length);
+    expect(proofContentFrom({ text: "Tekst", files, thumb: longest })?.thumb).toBe(longest);
+    expect(proofContentFrom({ text: "Tekst", files, thumb: `${longest}A` })).toEqual({ text: "Tekst", files, thumb: null });
+  });
+
+  it("et bevis uten feltet thumb er like gyldig, og har ikke noe bilde", () => {
+    expect(proofContentFrom({ text: "Tekst", files })).toEqual({ text: "Tekst", files, thumb: null });
+  });
+
+  it("gir null for et lite bilde som ikke er en data-URL med JPEG, og beholder resten av beviset", () => {
+    const others = [
+      "",
+      7,
+      null,
+      true,
+      [thumb],
+      { url: thumb },
+      "data:text/html;base64,PHNjcmlwdD4=",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      "data:image/png;base64,iVBORw0KGgo=",
+      "javascript:alert(1)",
+      "https://example.com/bilde.jpg",
+      "proof/01/a",
+      ` ${thumb}`,
+      `${thumb}\n`,
+      `${thumb}" onerror="alert(1)`,
+    ];
+    for (const bad of others) {
+      expect(proofContentFrom({ text: "Tekst", files, thumb: bad }), JSON.stringify(bad).slice(0, 40)).toEqual({
+        text: "Tekst",
+        files,
+        thumb: null,
+      });
+    }
   });
 
   it("tar ikke med andre felt, verken i dokumentet eller i en fil", () => {
@@ -97,7 +146,8 @@ describe("proofContentFrom", () => {
       files: [{ path: "proof/01/a", type: "image/png", size: 1, name: "Navn" }],
       shared: true,
     });
-    expect(content).toEqual({ text: "Tekst", files: [{ path: "proof/01/a", type: "image/png", size: 1 }] });
+    expect(content).toEqual({ text: "Tekst", files: [{ path: "proof/01/a", type: "image/png", size: 1 }], thumb: null });
+    expect(Object.keys(content!).sort()).toEqual(["files", "text", "thumb"]);
   });
 
   it("utelater en fil som mangler sti, type eller størrelse, og beholder resten", () => {
@@ -115,12 +165,12 @@ describe("proofContentFrom", () => {
         files[1],
       ],
     });
-    expect(content).toEqual({ text: "Tekst", files: [files[1]] });
+    expect(content).toEqual({ text: "Tekst", files: [files[1]], thumb: null });
   });
 
   it("gir en tom liste når ingen av filene kan brukes", () => {
-    expect(proofContentFrom({ text: "Tekst", files: [] })).toEqual({ text: "Tekst", files: [] });
-    expect(proofContentFrom({ text: "Tekst", files: [null] })).toEqual({ text: "Tekst", files: [] });
+    expect(proofContentFrom({ text: "Tekst", files: [] })).toEqual({ text: "Tekst", files: [], thumb: null });
+    expect(proofContentFrom({ text: "Tekst", files: [null] })).toEqual({ text: "Tekst", files: [], thumb: null });
   });
 
   it("regner et dokument uten tekst eller uten liste med filer som manglende", () => {
@@ -132,6 +182,10 @@ describe("proofContentFrom", () => {
     expect(proofContentFrom({ text: null, files })).toBeNull();
     expect(proofContentFrom({ text: "Tekst", files: "proof/01/a" })).toBeNull();
     expect(proofContentFrom({ text: "Tekst", files: { 0: files[0] } })).toBeNull();
+    /* Et bilde alene er ikke et bevis. */
+    expect(proofContentFrom({ thumb })).toBeNull();
+    expect(proofContentFrom({ text: "Tekst", thumb })).toBeNull();
+    expect(proofContentFrom({ files, thumb })).toBeNull();
   });
 });
 
